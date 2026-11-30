@@ -38,11 +38,13 @@ class BudgetService
                 ->selectRaw('category_id, SUM(amount) as total')
                 ->pluck('total', 'category_id');
 
+            // Same budget as the Budgets page: saved for this month, else the standing one.
+            $budgets = Budgets::for(now())[0];
             $rows = Category::query()
-                ->where('monthly_budget', '>', 0)
-                ->get(['id', 'name', 'monthly_budget'])
-                ->map(function ($category) use ($spent) {
-                    $budget = (float) $category->monthly_budget;
+                ->whereIn('id', array_keys(array_filter($budgets)))
+                ->get(['id', 'name'])
+                ->map(function ($category) use ($spent, $budgets) {
+                    $budget = $budgets[$category->id];
                     $used = (float) ($spent[$category->id] ?? 0);
 
                     return [

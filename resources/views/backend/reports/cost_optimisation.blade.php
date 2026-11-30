@@ -26,7 +26,10 @@
 
         <x-analytics-context :start="$startDate" :end="$endDate" />
 
-        <h5 class="mb-3"><i class="bi bi-speedometer2"></i> Spending Pace This Month</h5>
+        <h5 class="mb-3"><i class="bi bi-bullseye"></i> Budget vs Actual</h5>
+        <div id="budgetSection">{!! $budgetHtml !!}</div>
+
+        <h5 class="mb-3 mt-4"><i class="bi bi-speedometer2"></i> Spending Pace This Month</h5>
         <div id="paceSection">
             @include('backend.reports.partials._cost_optimisation_pace', ['paceRows' => $paceRows, 'totalProjectedOverspend' => $totalProjectedOverspend])
         </div>
@@ -195,6 +198,7 @@
                 const params = new URLSearchParams({ start_date: costOptStartDate.value, end_date: costOptEndDate.value });
                 const res = await fetch(`{{ route('cost_optimisation.data') }}?${params.toString()}`);
                 const data = await res.json();
+                if (data.budgetHtml) document.getElementById('budgetSection').innerHTML = data.budgetHtml;
                 renderPaceSection(data);
                 renderAnomalySection(data);
                 renderAiSection(data);

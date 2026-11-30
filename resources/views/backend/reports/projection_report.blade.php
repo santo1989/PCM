@@ -902,6 +902,8 @@ Total: {{ number_format($categoryAverages[$month]['total_amount'], 0) }}">
 
                 document.getElementById('bvaSource').textContent = d.budget_source === 'saved'
                     ? 'Budget: saved projection for ' + d.label
+                    : d.budget_source === 'standing'
+                    ? 'Budget: standing monthly category budgets (none saved for ' + d.label + ')'
                     : 'Budget: what the model predicted before ' + d.label + ' began (no saved budget)';
 
                 var pct = d.actual_percent_of_income;

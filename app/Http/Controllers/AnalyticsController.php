@@ -216,9 +216,12 @@ class AnalyticsController extends Controller
         }, $anomalies);
 
         $aiInsights = MLPipeline::run($monthRange[0], $monthRange[1]);
+        $budgetMonth = Period::monthOf($endDate);
+        $bva = BudgetPredictor::cached('compare', $budgetMonth, fn() => (new BudgetPredictor())->compare($budgetMonth));
 
         return [
             'startDate' => $startDate,
+            'budgetHtml' => view('backend.reports.partials._cost_optimisation_budget', ['bva' => $bva])->render(),
             'endDate' => $endDate,
             'paceRows' => $paceRows,
             'totalProjectedOverspend' => array_sum(array_map(

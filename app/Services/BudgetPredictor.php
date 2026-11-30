@@ -56,11 +56,11 @@ class BudgetPredictor
 
     public function __construct()
     {
-        $this->categories = Category::where('types', 'EXPENSE')->get(['id', 'name', 'rules'])->keyBy('id');
+        $this->categories = Category::where('types', 'EXPENSE')->whereNotIn('id', Budgets::NOT_SPENDING)->get(['id', 'name', 'rules'])->keyBy('id');
         $amount = "SUM(REPLACE(amount, ',', ''))";
         $ym = "DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')";
 
-        foreach (ExpenseCalculation::where('types', 'EXPENSE')->groupBy('category_id', 'ym')
+        foreach (ExpenseCalculation::where('types', 'EXPENSE')->whereNotIn('category_id', Budgets::NOT_SPENDING)->groupBy('category_id', 'ym')
             ->selectRaw("category_id, $ym as ym, $amount as total")->get() as $r) {
             $this->totals[$r->category_id][$r->ym] = (float) $r->total;
             $this->spend[$r->ym] = ($this->spend[$r->ym] ?? 0) + (float) $r->total;
@@ -137,7 +137,7 @@ class BudgetPredictor
     {
         return md5(json_encode([
             ExpenseCalculation::count(), ExpenseCalculation::max('updated_at'),
-            HandCash::count(), HandCash::max('updated_at'), ProjectedExpense::max('updated_at'),
+            HandCash::count(), HandCash::max('updated_at'), ProjectedExpense::count(), ProjectedExpense::max('updated_at'),
             Category::max('updated_at'),
         ]));
     }
@@ -289,9 +289,10 @@ class BudgetPredictor
     {
         $month = Period::monthOf($month);
         $plan = $this->predict($month);
-        $saved = Period::whereMonth(ProjectedExpense::query(), $month->year, $month->month)
-            ->get()->pluck('amount', 'category_id')->map(fn($v) => (float) str_replace(',', '', $v));
-        $source = $saved->isNotEmpty() ? 'saved' : 'model';
+        // Saved for the month, else the standing category budgets, else what the model predicted.
+        [$budgets, $source] = Budgets::for($month);
+        $saved = collect($budgets);
+        $source = $source === 'none' ? 'model' : $source;
 
         $ids = array_unique(array_merge(
             array_keys($plan['rows']),
@@ -304,7 +305,7 @@ class BudgetPredictor
             if (!isset($this->categories[$id])) {
                 continue;
             }
-            $budget = $source === 'saved' ? (float) ($saved[$id] ?? 0) : (float) ($plan['rows'][$id]['budget'] ?? 0);
+            $budget = $source !== 'model' ? (float) ($saved[$id] ?? 0) : (float) ($plan['rows'][$id]['budget'] ?? 0);
             $actual = $this->actual($id, $month);
             $rows[] = [
                 'category_id' => $id,

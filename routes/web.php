@@ -48,6 +48,11 @@ Route::middleware('auth')->group(function () {
 
     // Users and roles: admin only (any logged-in user could otherwise make themselves admin).
     Route::middleware('can:Admin')->group(function () {
+        // Budgets (per-month budget, suggestions, budget vs actual)
+        Route::get('/budgets', [App\Http\Controllers\BudgetController::class, 'index'])->name('budgets.index');
+        Route::post('/budgets', [App\Http\Controllers\BudgetController::class, 'save'])->name('budgets.save');
+        Route::post('/budgets/apply', [App\Http\Controllers\BudgetController::class, 'apply'])->name('budgets.apply');
+
     //role
 
     Route::get('/roles', [RoleController::class, 'index'])->name('roles.index');

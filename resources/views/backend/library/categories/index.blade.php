@@ -34,6 +34,11 @@
                     </a>
                 </div>
 
+                <div class="small text-muted mb-2">
+                    Budgets shown here are this month's. Month-specific budgets are managed on the
+                    <a href="{{ route('budgets.index', ['month' => \App\Support\Period::monthOf(now())->format('Y-m')]) }}">Budgets page</a>.
+                </div>
+
                 <x-backend.insights-panel :insights="\App\Services\InsightEngine::dashboardSummary()" />
 
                 <div class="card mb-3 no-print">

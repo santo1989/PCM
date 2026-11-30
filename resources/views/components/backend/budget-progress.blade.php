@@ -7,7 +7,7 @@
 <div {{ $attributes->class(['card']) }}>
     <div class="card-header d-flex align-items-center justify-content-between">
         <span><i class="bi bi-bullseye me-1"></i> Budgets · {{ \App\Support\Period::monthOf(now())->format('F Y') }}</span>
-        <a href="{{ route('categories.index') }}" class="small fw-normal">Manage</a>
+        <a href="{{ route('budgets.index', ['month' => \App\Support\Period::monthOf(now())->format('Y-m')]) }}" class="small fw-normal">Manage budgets</a>
     </div>
     <div class="card-body">
         @forelse ($shown as $row)

@@ -31,6 +31,7 @@ return [
                 ['route' => 'stocks.index', 'label' => 'Stock Portfolio', 'icon' => 'bi-graph-up', 'match' => 'stocks.*'],
                 ['route' => 'ventures.index', 'label' => 'Freelance & Business', 'icon' => 'bi-briefcase', 'match' => 'ventures.*'],
                 ['route' => 'categories.index', 'label' => 'Categories & Budgets', 'icon' => 'bi-tags', 'match' => 'categories.*'],
+                ['route' => 'budgets.index', 'label' => 'Budgets', 'icon' => 'bi-piggy-bank', 'match' => 'budgets.*'],
             ],
         ],
         [
