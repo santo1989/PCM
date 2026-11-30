@@ -21,6 +21,7 @@
         </div>
         <div class="d-flex flex-wrap gap-2">
             <a href="{{ route('stocks.analysis') }}" class="btn btn-outline-dark btn-sm"><i class="bi bi-graph-up-arrow"></i> Analysis</a>
+            @can('Admin')<a href="{{ route('stocks.upload') }}" class="btn btn-success btn-sm"><i class="bi bi-file-earmark-arrow-up"></i> Upload documents</a>@endcan
             <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#tradeModal"><i class="bi bi-plus-lg"></i> Trade</button>
             <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#cashModal"><i class="bi bi-cash-coin"></i> Cash</button>
             <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#dividendModal"><i class="bi bi-gift"></i> Dividend</button>

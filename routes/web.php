@@ -122,6 +122,13 @@ Route::middleware('auth')->group(function () {
     Route::post('/stocks/prices', [App\Http\Controllers\StockPortfolioController::class, 'updatePrices'])->name('stocks.prices.update');
     Route::post('/stocks/prices/fetch', [App\Http\Controllers\StockPortfolioController::class, 'fetchPrices'])->name('stocks.prices.fetch');
 
+    // Broker documents read by AI (Admin: sends files to the AI and writes trades)
+    Route::middleware('can:Admin')->group(function () {
+        Route::get('/stocks/upload', [App\Http\Controllers\StockDocumentController::class, 'index'])->name('stocks.upload');
+        Route::post('/stocks/upload', [App\Http\Controllers\StockDocumentController::class, 'read'])->middleware('throttle:10,1')->name('stocks.upload.read');
+        Route::post('/stocks/upload/save', [App\Http\Controllers\StockDocumentController::class, 'save'])->name('stocks.upload.save');
+    });
+
     // Freelance & Business (AUGUSTA IT)
     Route::get('/ventures', [App\Http\Controllers\VentureController::class, 'index'])->name('ventures.index');
     Route::post('/ventures', [App\Http\Controllers\VentureController::class, 'store'])->name('ventures.store');
