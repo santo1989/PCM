@@ -58,11 +58,12 @@ class MLPipeline
 
     public static function run(Carbon $start, Carbon $end, ?int $categoryId = null): array
     {
-        $key = 'financial_analysis:ai_insights:' . $start->format('Ymd') . '-' . $end->format('Ymd') . ':' . ($categoryId ?? 'all');
+        $key = 'financial_analysis:ai_insights:' . \App\Support\Period::mode() . ':' . $start->format('Ymd') . '-' . $end->format('Ymd') . ':' . ($categoryId ?? 'all');
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($start, $end, $categoryId) {
-            $year = (int) $end->year;
-            $month = (int) $end->month;
+            $label = \App\Support\Period::monthOf($end);
+            $year = $label->year;
+            $month = $label->month;
 
             $anomalies = AnomalyDetector::detect($year, $month);
             $forecastOverall = ForecastingEngine::forecastOverall(3);

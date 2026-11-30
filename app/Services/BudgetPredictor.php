@@ -7,6 +7,7 @@ use App\Models\ExpenseCalculation;
 use App\Models\HandCash;
 use App\Models\ProjectedExpense;
 use App\Services\Analytics\TimeSeries;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 
@@ -57,7 +58,7 @@ class BudgetPredictor
     {
         $this->categories = Category::where('types', 'EXPENSE')->get(['id', 'name', 'rules'])->keyBy('id');
         $amount = "SUM(REPLACE(amount, ',', ''))";
-        $ym = "DATE_FORMAT(date, '%Y-%m')";
+        $ym = "DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')";
 
         foreach (ExpenseCalculation::where('types', 'EXPENSE')->groupBy('category_id', 'ym')
             ->selectRaw("category_id, $ym as ym, $amount as total")->get() as $r) {
@@ -76,7 +77,7 @@ class BudgetPredictor
             ->pluck('balance', 'rules')->map(fn($v) => (float) $v)->all();
 
         $first = ExpenseCalculation::min('date');
-        $this->first = $first ? Carbon::parse($first)->startOfMonth() : null;
+        $this->first = $first ? Period::monthOf($first) : null;
     }
 
     private function monthly($query, string $amount, string $ym): array
@@ -107,14 +108,15 @@ class BudgetPredictor
             $label = $from->toDateString() . ' to ' . $to->toDateString();
         } else {
             $first = ExpenseCalculation::where('types', 'EXPENSE')->min('date');
-            $from = $first ? Carbon::parse($first)->startOfMonth() : now()->startOfMonth();
-            $to = now()->subMonthNoOverflow()->endOfMonth();
+            $from = Period::currentMonth($first)[0];
+            $to = Period::currentMonth()[0]->subDay()->endOfDay();
             $months = max(1, $from->diffInMonths($to->copy()->addDay()));
-            $label = 'All Time: ' . $from->format('M Y') . ' – ' . $to->format('M Y');
+            $label = 'All Time: ' . Period::monthOf($from)->format('M Y') . ' – ' . Period::monthOf($to)->format('M Y');
         }
 
-        $prev = now()->subMonthNoOverflow();
-        $saved = ProjectedExpense::whereYear('date', now()->year)->whereMonth('date', now()->month)
+        $prev = Period::monthsAgo(1);
+        $cur = Period::monthOf(now());
+        $saved = Period::whereMonth(ProjectedExpense::query(), $cur->year, $cur->month)
             ->get(['category_id', 'amount'])
             ->groupBy('category_id')
             ->map(fn($rows) => (float) $rows->sum(fn($r) => (float) str_replace(',', '', $r->amount)));
@@ -123,10 +125,10 @@ class BudgetPredictor
             'avg' => $byCategory($from->toDateString(), $to->toDateString())->map(fn($v) => round($v / $months, 2))->all(),
             'months' => $months,
             'label' => $label,
-            'last' => $byCategory($prev->copy()->startOfMonth()->toDateString(), $prev->copy()->endOfMonth()->toDateString())->all(),
-            'last_label' => $prev->format('F Y'),
+            'last' => $byCategory($prev[0]->toDateString(), $prev[1]->toDateString())->all(),
+            'last_label' => $prev[1]->format('F Y'),
             'saved' => $saved->all(),
-            'saved_label' => now()->format('F Y'),
+            'saved_label' => $cur->format('F Y'),
         ];
     }
 
@@ -142,7 +144,7 @@ class BudgetPredictor
 
     public static function cached(string $what, Carbon $month, callable $build): array
     {
-        return Cache::remember("budget_predictor:$what:" . $month->format('Y-m') . ':' . self::signature(), now()->addHour(), $build);
+        return Cache::remember("budget_predictor:$what:" . $month->format('Y-m') . ':' . Period::mode() . ':' . self::signature(), now()->addHour(), $build);
     }
 
     /** Months from the first data month up to (not including) $month. */
@@ -204,7 +206,7 @@ class BudgetPredictor
      */
     public function predict(Carbon $month, float $reduction = 0.0): array
     {
-        $month = $month->copy()->startOfMonth();
+        $month = Period::monthOf($month);
         [$income, $source] = $this->income($month);
         $limit = round($income * self::CAP, 2);
         $installments = round($this->model('installments', $this->installments, $month)['forecast']);
@@ -285,9 +287,9 @@ class BudgetPredictor
      */
     public function compare(Carbon $month): array
     {
-        $month = $month->copy()->startOfMonth();
+        $month = Period::monthOf($month);
         $plan = $this->predict($month);
-        $saved = ProjectedExpense::whereYear('date', $month->year)->whereMonth('date', $month->month)
+        $saved = Period::whereMonth(ProjectedExpense::query(), $month->year, $month->month)
             ->get()->pluck('amount', 'category_id')->map(fn($v) => (float) str_replace(',', '', $v));
         $source = $saved->isNotEmpty() ? 'saved' : 'model';
 
@@ -340,7 +342,7 @@ class BudgetPredictor
             'total_actual' => $totalActual,
             'actual_percent_of_income' => $income > 0 ? round(($totalActual + $counted) / $income * 100, 1) : null,
             'over_limit' => max(0, $excess),
-            'is_current' => $month->isSameMonth(now()),
+            'is_current' => $month->isSameMonth(Period::monthOf(now())),
             'rows' => $rows,
             'cuts' => $this->cuts($rows, $excess),
             'accuracy' => $this->accuracy($month),
@@ -410,7 +412,7 @@ class BudgetPredictor
      */
     public function analytics(Carbon $month): array
     {
-        $month = $month->copy()->startOfMonth();
+        $month = Period::monthOf($month);
         $share = config('finance.income_allocation');
         $plan = $this->predict($month);
         $total = $this->model('spend', $this->spend, $month);

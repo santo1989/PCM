@@ -10,6 +10,7 @@ use App\Services\Analytics\LedgerSeries;
 use App\Services\BudgetPredictor;
 use App\Services\FinancialAnalyticsService;
 use App\Services\InsightEngine;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,8 +29,7 @@ class AnalyticsController extends Controller
      */
     public function homeKpis(Request $request)
     {
-        $start = now()->startOfMonth();
-        $end = now()->endOfMonth();
+        [$start, $end] = Period::currentMonth();
 
         $income = (float) ExpenseCalculation::where('types', 'INCOME')
             ->whereBetween('date', [$start->format('Y-m-d'), $end->format('Y-m-d')])->sum('amount');
@@ -74,11 +74,10 @@ class AnalyticsController extends Controller
         // a partial month would drag the regression down artificially.
         $months = [];
         for ($i = 6; $i >= 1; $i--) {
-            $cursor = now()->subMonths($i);
+            $cursor = Period::monthOf(now())->subMonthsNoOverflow($i);
             $months[] = [
                 'label' => $cursor->format('M Y'),
-                'total' => (float) ExpenseCalculation::where('types', 'EXPENSE')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                'total' => (float) Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $cursor->year, $cursor->month)
                     ->sum('amount'),
             ];
         }
@@ -89,7 +88,7 @@ class AnalyticsController extends Controller
         // (in-progress) month, then the next two full months after it.
         return response()->json([
             'history' => $months,
-            'forecast_labels' => [now()->format('M Y'), now()->addMonth()->format('M Y'), now()->addMonths(2)->format('M Y')],
+            'forecast_labels' => [Period::monthOf(now())->format('M Y'), Period::monthOf(now())->addMonthNoOverflow()->format('M Y'), Period::monthOf(now())->addMonthsNoOverflow(2)->format('M Y')],
             'forecast' => $forecast,
         ]);
     }
@@ -101,8 +100,8 @@ class AnalyticsController extends Controller
      */
     public function compareActual(Request $request)
     {
-        $year = (int) $request->get('year', now()->year);
-        $month = (int) $request->get('month', now()->month);
+        $year = (int) $request->get('year', Period::monthOf(now())->year);
+        $month = (int) $request->get('month', Period::monthOf(now())->month);
 
         return response()->json([
             'year' => $year,
@@ -118,7 +117,7 @@ class AnalyticsController extends Controller
     {
         $month = preg_match('/^\d{4}-\d{2}$/', (string) $request->get('month'))
             ? Carbon::createFromFormat('Y-m-d', $request->get('month') . '-01')
-            : now();
+            : Period::monthOf(now());
 
         return response()->json(BudgetPredictor::cached('compare', $month, fn() => (new BudgetPredictor())->compare($month)));
     }
@@ -132,12 +131,12 @@ class AnalyticsController extends Controller
         // ProjectedExpense rows) — a date range doesn't compose with it, so when a range
         // is given, the month it ends in is used, matching MLPipeline's convention.
         if ($request->filled('end_date')) {
-            $end = Carbon::parse($request->get('end_date'));
+            $end = Period::monthOf($request->get('end_date'));
             $year = (int) $end->year;
             $month = (int) $end->month;
         } else {
-            $year = (int) $request->get('year', now()->year);
-            $month = (int) $request->get('month', now()->month);
+            $year = (int) $request->get('year', Period::monthOf(now())->year);
+            $month = (int) $request->get('month', Period::monthOf(now())->month);
         }
 
         $rows = collect($this->analytics->budgetUtilization($year, $month))
@@ -179,13 +178,14 @@ class AnalyticsController extends Controller
         // defaulting to the current month. livePace() already handles a past month
         // correctly (it only treats "today" as the elapsed cutoff for the real current
         // month), so no other change is needed there.
-        $startDate = request('start_date', now()->startOfMonth()->toDateString());
+        $startDate = request('start_date', Period::currentMonth()[0]->toDateString());
         $endDate = request('end_date', now()->toDateString());
 
-        $referenceDate = Carbon::parse($endDate);
+        $referenceDate = Period::monthOf($endDate);
         $year = (int) $referenceDate->year;
         $month = (int) $referenceDate->month;
-        $daysInSelectedMonth = Carbon::create($year, $month, 1)->daysInMonth;
+        $monthRange = Period::monthRange($year, $month);
+        $daysInSelectedMonth = $monthRange[0]->diffInDays($monthRange[1]->copy()->startOfDay()) + 1;
 
         $paceRows = collect($this->analytics->livePace($year, $month))
             ->filter(fn($row) => $row['variance_percent'] >= 15)
@@ -215,7 +215,7 @@ class AnalyticsController extends Controller
             return $row;
         }, $anomalies);
 
-        $aiInsights = MLPipeline::run(Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth());
+        $aiInsights = MLPipeline::run($monthRange[0], $monthRange[1]);
 
         return [
             'startDate' => $startDate,
@@ -247,15 +247,15 @@ class AnalyticsController extends Controller
     public function predictiveBudget()
     {
         $minDataDate = ExpenseCalculation::min('date');
-        $startDate = request('start_date', now()->subMonths(6)->startOfMonth()->toDateString());
+        $startDate = request('start_date', Period::monthsAgo(6)[0]->toDateString());
         $endDate = request('end_date', now()->toDateString());
 
         $historyMonths = [];
-        $cursor = Carbon::parse($startDate)->startOfMonth();
-        $lastMonth = Carbon::parse($endDate)->startOfMonth();
+        $cursor = Period::monthOf($startDate);
+        $lastMonth = Period::monthOf($endDate);
         while ($cursor->lte($lastMonth)) {
             $historyMonths[] = $cursor->copy();
-            $cursor->addMonth();
+            $cursor->addMonthNoOverflow();
         }
         if (empty($historyMonths)) {
             $historyMonths[] = $lastMonth->copy();
@@ -266,9 +266,9 @@ class AnalyticsController extends Controller
 
         // One grouped query for every category x month (was one query per pair).
         $totals = ExpenseCalculation::where('types', 'EXPENSE')
-            ->whereBetween('date', [$historyMonths[0]->copy()->startOfMonth()->toDateString(), end($historyMonths)->copy()->endOfMonth()->toDateString()])
-            ->groupBy('category_id', DB::raw("DATE_FORMAT(date, '%Y-%m')"))
-            ->selectRaw("category_id, DATE_FORMAT(date, '%Y-%m') as ym, SUM(amount) as total")
+            ->whereBetween('date', [Period::monthRange($historyMonths[0]->year, $historyMonths[0]->month)[0]->toDateString(), Period::monthRange(end($historyMonths)->year, end($historyMonths)->month)[1]->toDateString()])
+            ->groupBy('category_id', DB::raw("DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')"))
+            ->selectRaw("category_id, DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m') as ym, SUM(amount) as total")
             ->get()
             ->groupBy('category_id')
             ->map(fn($g) => $g->pluck('total', 'ym'));
@@ -328,7 +328,7 @@ class AnalyticsController extends Controller
      */
     private function backtestedForecasts(Carbon $target): array
     {
-        $lastCompleted = $target->copy()->subMonthNoOverflow()->min(now()->startOfMonth()->subMonthNoOverflow());
+        $lastCompleted = $target->copy()->subMonthNoOverflow()->min(Period::monthOf(now())->subMonthNoOverflow());
         $ahead = $lastCompleted->diffInMonths($target); // 1 = next month; the engine forecasts up to 3 ahead
         if ($ahead < 1 || $ahead > Engine::H) {
             return [];
@@ -336,7 +336,7 @@ class AnalyticsController extends Controller
         $key = 'predictive_budget:' . $target->format('Y-m') . ':' . BudgetPredictor::signature();
 
         return \Illuminate\Support\Facades\Cache::remember($key, now()->addDay(), function () use ($lastCompleted, $ahead) {
-            $to = $lastCompleted->copy()->endOfMonth()->toDateString();
+            $to = Period::monthRange($lastCompleted->year, $lastCompleted->month)[1]->toDateString();
             $months = LedgerSeries::months(LedgerSeries::firstDate(), $to);
             $flags = fn($ym) => (fn($f) => [$f['ramadan_days'] / 30, (int) $f['eid_fitr'], (int) $f['eid_adha']])(LedgerSeries::monthFlags($ym));
             $X = array_map($flags, $months);

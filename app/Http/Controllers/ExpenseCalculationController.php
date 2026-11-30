@@ -56,7 +56,7 @@ class ExpenseCalculationController extends Controller
         $format = strtolower(request('export_format', ''));
         if ($format === 'xlsx') {
             if (!$search_entry_date_start && !$search_entry_date_end) {
-                $query->whereBetween('date', [now()->startOfMonth()->toDateString(), now()->toDateString()]);
+                $query->whereBetween('date', [\App\Support\Period::currentMonth()[0]->toDateString(), now()->toDateString()]);
             }
 
             $search_cashes = $query->get();

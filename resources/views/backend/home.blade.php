@@ -8,7 +8,7 @@
 
         <div class="gradient-header mb-4">
             <h2 class="mb-1">Welcome back{{ auth()->user()->name ? ', ' . auth()->user()->name : '' }}</h2>
-            <div class="text-muted small">Here's how {{ date('F', mktime(0, 0, 0, $currentMonth, 1)) }} {{ $currentYear }} is looking so far.</div>
+            <div class="text-muted small">Here's how {{ date('F', mktime(0, 0, 0, $currentMonth, 1)) }} {{ $currentYear }} is looking so far.@if (\App\Support\Period::isOfficial()) ({{ \App\Support\Period::label(\App\Support\Period::monthRange($currentYear, $currentMonth)) }})@endif</div>
         </div>
 
         @include('backend.reports.partials.report_nav')
@@ -387,7 +387,7 @@
 
                     {{-- Exports tab values (thisMonthIncome, thisMonthExpense, thisYearIncome, thisYearExpense, etc.) are provided by View::composer in AppServiceProvider --}}
                     <div class="col-md-6">
-                        <h4>{{ date('F') }} Net Income</h4>
+                        <h4>{{ date('F', mktime(0, 0, 0, $currentMonth, 1)) }} Net Income</h4>
                         <table class="table table-bordered">
                             <thead>
                                 <tr>
@@ -440,7 +440,7 @@
                         </table>
                     </div>
                     <div class="col-md-6">
-                        <h4>{{ date('Y') }} Net Income</h4>
+                        <h4>{{ $currentYear }} Net Income</h4>
                         <table class="table table-bordered">
                             <thead>
                                 <tr>
@@ -513,7 +513,7 @@
                     </div>
 
                     <div class="col-md-3">
-                        <h4>Category ways {{ date('Y') }} Total Income</h4>
+                        <h4>Category ways {{ $currentYear }} Total Income</h4>
                         <table class="table table-bordered">
                             <thead>
                                 <tr>
@@ -536,7 +536,7 @@
                         </table>
                     </div>
                     <div class="col-md-3">
-                        <h4>Category ways {{ date('Y') }} Total Expense</h4>
+                        <h4>Category ways {{ $currentYear }} Total Expense</h4>
                         <table class="table table-bordered">
                             <thead>
                                 <tr>

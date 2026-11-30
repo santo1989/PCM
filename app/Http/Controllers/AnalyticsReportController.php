@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Analytics\Inflation;
+use App\Support\Period;
 use App\Services\Analytics\LedgerSeries;
 use App\Services\Analytics\PeriodContext;
 use Carbon\Carbon;
@@ -40,7 +41,7 @@ class AnalyticsReportController extends Controller
         $label = fn($s) => ['income' => 'Income', 'expense' => 'Total spending', 'core' => 'Everyday spending'][$s]
             ?? ($names[substr($s, 9)] ?? $s);
 
-        $to = now()->subMonthNoOverflow()->endOfMonth()->toDateString();
+        $to = Period::monthsAgo(1)[1]->toDateString();
         $monthly = LedgerSeries::monthly(null, $to);
         $actuals = $withOneOffs = [];
         foreach (['income', 'expense', 'core'] as $k) {
@@ -108,6 +109,8 @@ class AnalyticsReportController extends Controller
             'deflate' => $deflate,
             'accounts' => $this->accounts(),
             'runAt' => DB::table('analytics_model_runs')->where('run_id', $run)->value('created_at'),
+            // Runs before the month switch existed have no period_mode row: they were calendar.
+            'runModeStale' => (json_decode((string) DB::table('analytics_simulations')->where('run_id', $run)->where('kind', 'period_mode')->value('result'), true)['mode'] ?? Period::CALENDAR) !== Period::mode(),
             'series' => $series,
             'sims' => $sims,
             'insights' => $insights,
@@ -133,7 +136,7 @@ class AnalyticsReportController extends Controller
     private function accounts(): array
     {
         $today = LedgerSeries::cutoff();
-        $from = now()->subMonthsNoOverflow(23)->startOfMonth()->toDateString();
+        $from = Period::monthsAgo(23)[0]->toDateString();
         $last = DB::table('hand_cashes')->where('date', '<=', $today)->groupBy('rules')->selectRaw('rules, MAX(date) d')->pluck('d', 'rules');
         $debt = ['LOAN', 'DPSLOAN', 'CREDITCARD', 'MYLOAN'];
         $out = [];

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Category;
+use App\Support\Period;
 use App\Models\ExpenseCalculation;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -146,7 +147,7 @@ class InsightEngine
      */
     public static function dashboardSummary(): array
     {
-        return self::forPeriod(now()->startOfMonth(), now()->endOfMonth());
+        return self::forPeriod(...Period::currentMonth());
     }
 
     /**
@@ -156,7 +157,7 @@ class InsightEngine
      */
     public static function financialHealth(): array
     {
-        $cacheKey = 'insights:financial_health:' . now()->format('YmdH');
+        $cacheKey = 'insights:financial_health:' . now()->format('YmdH') . ':' . Period::mode();
 
         return Cache::remember($cacheKey, now()->addMinutes(10), function () {
             $analytics = new FinancialAnalyticsService();
@@ -182,7 +183,7 @@ class InsightEngine
                 ];
             }
 
-            $anomalies = $analytics->anomalies((int) now()->year, (int) now()->month);
+            $anomalies = $analytics->anomalies(Period::monthOf(now())->year, Period::monthOf(now())->month);
             foreach (array_slice($anomalies, 0, 2) as $anomaly) {
                 $insights[] = [
                     'type' => 'warning',

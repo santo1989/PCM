@@ -8,6 +8,7 @@ use App\Models\ExpenseCalculation;
 use App\Models\HandCash;
 use App\Services\AI\MLPipeline;
 use App\Services\Analytics\PatternAnalyzer;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -53,13 +54,13 @@ class FinancialAnalysisService
             $label = $start->format('M j, Y') . ' - ' . $end->format('M j, Y');
         } else {
             [$start, $end, $label] = match ($period) {
-                'last_month' => [now()->subMonthNoOverflow()->startOfMonth(), now()->subMonthNoOverflow()->endOfMonth(), 'Last Month'],
-                'last_3_months' => [now()->subMonths(2)->startOfMonth(), now()->endOfMonth(), 'Last 3 Months'],
-                'last_6_months' => [now()->subMonths(5)->startOfMonth(), now()->endOfMonth(), 'Last 6 Months'],
-                'last_12_months' => [now()->subMonths(11)->startOfMonth(), now()->endOfMonth(), 'Last 12 Months'],
-                'this_year' => [now()->startOfYear(), now()->endOfYear(), 'This Year'],
-                'last_year' => [now()->subYear()->startOfYear(), now()->subYear()->endOfYear(), 'Last Year'],
-                default => [now()->startOfMonth(), now()->endOfMonth(), 'This Month'],
+                'last_month' => [...Period::monthsAgo(1), 'Last Month'],
+                'last_3_months' => [Period::monthsAgo(2)[0], Period::currentMonth()[1], 'Last 3 Months'],
+                'last_6_months' => [Period::monthsAgo(5)[0], Period::currentMonth()[1], 'Last 6 Months'],
+                'last_12_months' => [Period::monthsAgo(11)[0], Period::currentMonth()[1], 'Last 12 Months'],
+                'this_year' => [...Period::yearRange(Period::yearOf(now())), 'This Year'],
+                'last_year' => [...Period::yearRange(Period::yearOf(now()) - 1), 'Last Year'],
+                default => [...Period::currentMonth(), 'This Month'],
             };
         }
 
@@ -67,15 +68,15 @@ class FinancialAnalysisService
             'start' => $start,
             'end' => $end,
             'label' => $label,
-            'year' => (int) $end->year,
-            'month' => (int) $end->month,
+            'year' => (int) Period::monthOf($end)->year,
+            'month' => (int) Period::monthOf($end)->month,
         ];
     }
 
     /** Top-level orchestrator behind GET /financial-analysis/data. */
     public function getDashboardData(array $filters): array
     {
-        $cacheKey = 'financial_analysis:dashboard:' . md5(json_encode($this->normalizeFilters($filters)));
+        $cacheKey = 'financial_analysis:dashboard:' . Period::mode() . ':' . md5(json_encode($this->normalizeFilters($filters)));
 
         return Cache::remember($cacheKey, now()->addMinutes(self::TTL_MINUTES), function () use ($filters) {
             $range = $this->resolveDateRange($filters);
@@ -112,7 +113,7 @@ class FinancialAnalysisService
     /** Behind GET /financial-analysis/kpi/{type} — a single lightweight card, pollable independently. */
     public function getKPI(string $type, array $filters): array
     {
-        $key = 'financial_analysis:kpi:' . $type . ':' . md5(json_encode($this->normalizeFilters($filters)));
+        $key = 'financial_analysis:kpi:' . Period::mode() . ':' . $type . ':' . md5(json_encode($this->normalizeFilters($filters)));
 
         return Cache::remember($key, now()->addMinutes(5), function () use ($type, $filters) {
             $range = $this->resolveDateRange($filters);
@@ -151,22 +152,22 @@ class FinancialAnalysisService
     public function getTrendData(Carbon $start, Carbon $end): array
     {
         $months = [];
-        $cursor = $start->copy()->startOfMonth();
-        $lastMonth = $end->copy()->startOfMonth();
+        $cursor = Period::monthOf($start);
+        $lastMonth = Period::monthOf($end);
 
         while ($cursor->lte($lastMonth)) {
             $totals = $this->monthTotals($cursor->year, $cursor->month);
             $months[] = array_merge(['label' => $cursor->format('M Y')], $totals, [
                 'savings_rate' => $totals['income'] > 0 ? (($totals['income'] - $totals['expense']) / $totals['income']) * 100 : 0,
             ]);
-            $cursor->addMonth();
+            $cursor->addMonthNoOverflow();
         }
 
         $forecast = $this->analytics->linearForecast(array_column($months, 'expense'), 3);
         $forecastLabels = [];
         $forecastCursor = $lastMonth->copy();
         for ($i = 1; $i <= 3; $i++) {
-            $forecastCursor->addMonth();
+            $forecastCursor->addMonthNoOverflow();
             $forecastLabels[] = $forecastCursor->format('M Y');
         }
 
@@ -261,7 +262,7 @@ class FinancialAnalysisService
 
     public function getInvestmentWidget(): array
     {
-        $key = 'financial_analysis:investment_widget:' . now()->format('Ymd');
+        $key = 'financial_analysis:investment_widget:' . Period::mode() . ':' . now()->format('Ymd');
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () {
             $contributionTrend = $this->analytics->investmentContributionTrend(12);
@@ -293,9 +294,8 @@ class FinancialAnalysisService
 
             $annualExpenses = 0.0;
             for ($i = 0; $i < 12; $i++) {
-                $cursor = now()->subMonths($i);
-                $annualExpenses += (float) ExpenseCalculation::where('types', 'EXPENSE')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                $cursor = Period::monthOf(now())->subMonthsNoOverflow($i);
+                $annualExpenses += (float) Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $cursor->year, $cursor->month)
                     ->sum('amount');
             }
 
@@ -366,8 +366,8 @@ class FinancialAnalysisService
      */
     public function calculateFinancialHealthScore(): array
     {
-        $now = now();
-        $key = 'financial_analysis:health_score:' . $now->year . ':' . $now->month;
+        $now = Period::monthOf(now());
+        $key = 'financial_analysis:health_score:' . Period::mode() . ':' . $now->year . ':' . $now->month;
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($now) {
             $year = (int) $now->year;
@@ -426,17 +426,20 @@ class FinancialAnalysisService
     public static function forgetAll(): void
     {
         $now = now();
+        $label = Period::monthOf($now);
         $filtersHash = md5(json_encode(['period' => 'this_month']));
-        $monthStart = $now->copy()->startOfMonth()->format('Ymd');
-        $monthEnd = $now->copy()->endOfMonth()->format('Ymd');
+        [$monthStart, $monthEnd] = array_map(fn($d) => $d->format('Ymd'), Period::currentMonth());
 
-        Cache::forget('financial_analysis:dashboard:' . $filtersHash);
-        Cache::forget('financial_analysis:health_score:' . $now->year . ':' . $now->month);
-        Cache::forget('financial_analysis:investment_widget:' . $now->format('Ymd'));
         Cache::forget('financial_analysis:ai_insights:' . $monthStart . '-' . $monthEnd . ':all');
 
-        foreach (['balance', 'projected_balance', 'month_income', 'month_expense', 'month_net', 'savings_rate', 'burn_rate', 'runway', 'health_score'] as $type) {
-            Cache::forget('financial_analysis:kpi:' . $type . ':' . $filtersHash);
+        foreach ([Period::CALENDAR, Period::OFFICIAL] as $mode) { // cache keys are per mode
+            Cache::forget('financial_analysis:dashboard:' . $mode . ':' . $filtersHash);
+            Cache::forget('financial_analysis:health_score:' . $mode . ':' . $label->year . ':' . $label->month);
+            Cache::forget('financial_analysis:investment_widget:' . $mode . ':' . $now->format('Ymd'));
+
+            foreach (['balance', 'projected_balance', 'month_income', 'month_expense', 'month_net', 'savings_rate', 'burn_rate', 'runway', 'health_score'] as $type) {
+                Cache::forget('financial_analysis:kpi:' . $mode . ':' . $type . ':' . $filtersHash);
+            }
         }
     }
 
@@ -464,8 +467,9 @@ class FinancialAnalysisService
 
     private function monthTotals(int $year, int $month): array
     {
-        $income = $this->sumByType('INCOME', Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth());
-        $expense = $this->sumByType('EXPENSE', Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth());
+        [$a, $b] = Period::monthRange($year, $month);
+        $income = $this->sumByType('INCOME', $a, $b);
+        $expense = $this->sumByType('EXPENSE', $a, $b);
 
         return ['income' => $income, 'expense' => $expense, 'net' => $income - $expense];
     }

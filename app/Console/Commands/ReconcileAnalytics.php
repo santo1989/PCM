@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\Analytics\LedgerSeries;
 use App\Services\Analytics\PeriodContext;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,7 @@ class ReconcileAnalytics extends Command
 
         // 1. Monthly income/expense == direct SQL; buckets add up.
         $sql = DB::table('expense_calculations')->where('date', '<=', $cutoff)
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') ym, types, SUM($amt) total, SUM(amount) plain")
+            ->selectRaw("DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m') ym, types, SUM($amt) total, SUM(amount) plain")
             ->groupBy('ym', 'types')->get();
         $bad = [];
         $plainDiff = [];

@@ -14,7 +14,7 @@
 
         <x-backend.date-range-filter :start="$startDate" :end="$endDate" :min="$minDataDate"
             start-id="costOptStartDate" end-id="costOptEndDate"
-            note="Analyzes the calendar month the end date falls in: pace vs. historical daily rate, and full-month totals vs. each category's typical month.">
+            note="Analyzes the month (per the selected month method) the end date falls in: pace vs. historical daily rate, and full-month totals vs. each category's typical month.">
             <span class="small text-muted align-self-center" id="costOptUpdatedAt"></span>
             <button type="button" id="refreshCostOptBtn" class="btn btn-outline-secondary flex-fill flex-md-grow-0">
                 <i class="bi bi-arrow-clockwise"></i> Refresh

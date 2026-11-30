@@ -5,8 +5,8 @@
     $yearRows = \App\Models\ExpenseCalculation::query()
         ->whereIn('types', ['INCOME', 'EXPENSE'])
         ->whereNotNull('date')
-        ->groupBy(\DB::raw('YEAR(date)'), 'types', 'category_id')
-        ->select(\DB::raw('YEAR(date) as y'), 'types', 'category_id', \DB::raw('SUM(amount) as total'))
+        ->groupBy(\DB::raw('YEAR(' . \App\Support\Period::sqlDate('date') . ')'), 'types', 'category_id')
+        ->select(\DB::raw('YEAR(' . \App\Support\Period::sqlDate('date') . ') as y'), 'types', 'category_id', \DB::raw('SUM(amount) as total'))
         ->get();
     $categoryNames = \App\Models\Category::pluck('name', 'id');
 

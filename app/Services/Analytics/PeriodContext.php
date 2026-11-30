@@ -3,6 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Services\AI\ReportExplainer;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -25,13 +26,16 @@ final class PeriodContext
             $e = $s->copy();
         }
         $days = $s->diffInDays($e) + 1;
-        $wholeMonths = $s->day === 1 && $e->isSameDay($e->copy()->endOfMonth()) ? $s->diffInMonths($e->copy()->addDay()) : null;
+        $ms = Period::monthOf($s);
+        $me = Period::monthOf($e);
+        $wholeMonths = $s->isSameDay(Period::currentMonth($s)[0]) && $e->isSameDay(Period::currentMonth($e)[1])
+            ? ($me->year - $ms->year) * 12 + $me->month - $ms->month + 1 : null;
         $periodMonths = $wholeMonths ?: $days / 30.44;
 
         $cur = self::totals($s, $e);
         $refs = [
             'previous_period' => $wholeMonths
-                ? [$s->copy()->subMonthsNoOverflow($wholeMonths), $s->copy()->subDay()]
+                ? [Period::monthsAgo($wholeMonths, $s)[0], $s->copy()->subDay()]
                 : [$s->copy()->subDays($days), $s->copy()->subDay()],
             'same_period_last_year' => [$s->copy()->subYearNoOverflow(), $e->copy()->subYearNoOverflow()],
             'same_hijri_period_last_year' => [$s->copy()->subDays(self::HIJRI_YEAR_DAYS), $e->copy()->subDays(self::HIJRI_YEAR_DAYS)],
@@ -46,8 +50,8 @@ final class PeriodContext
         }
         // Rolling averages of the completed months before the period, scaled to its length.
         foreach ([3, 6, 12] as $k) {
-            $from = $s->copy()->startOfMonth()->subMonthsNoOverflow($k)->max($first->copy()->startOfMonth());
-            $to = $s->copy()->startOfMonth()->subDay();
+            $from = Period::monthsAgo($k, $s)[0]->max(Period::currentMonth($first)[0]);
+            $to = Period::currentMonth($s)[0]->subDay();
             if ($to->lt($from)) {
                 continue;
             }
@@ -57,7 +61,7 @@ final class PeriodContext
                 + array_map(fn($key) => round(array_sum(array_column($m, $key)) / $n * $periodMonths, 2), ['income' => 'income', 'expense' => 'expense', 'core' => 'core', 'one_off' => 'one_off']);
         }
         // Real (inflation-adjusted) change: both sides in today's taka, each at its period's middle month.
-        $mid = fn($a, $b) => Carbon::parse($a)->addDays(intdiv(Carbon::parse($a)->diffInDays(Carbon::parse($b)), 2))->format('Y-m');
+        $mid = fn($a, $b) => Period::monthKey(Carbon::parse($a)->addDays(intdiv(Carbon::parse($a)->diffInDays(Carbon::parse($b)), 2)));
         $fCur = Inflation::factor($mid($s, $e));
         foreach ($compare as $key => $c) {
             $fRef = Inflation::factor($mid($c['from'], $c['to']));
@@ -67,10 +71,10 @@ final class PeriodContext
             }
         }
 
-        // Single calendar month: is spending unusual vs the previous 12 months and the same month last year?
+        // Single month: is spending unusual vs the previous 12 months and the same month last year?
         $unusual = null;
         if ($wholeMonths === 1) {
-            $hist = LedgerSeries::monthly($s->copy()->subMonthsNoOverflow(12)->max($first)->toDateString(), $e->toDateString());
+            $hist = LedgerSeries::monthly(Period::monthsAgo(12, $s)[0]->max($first)->toDateString(), $e->toDateString());
             if (count($hist) === 13) {
                 $hit = collect(Engine::monthAnomalies(array_values(array_column($hist, 'expense'))))->firstWhere('idx', 12);
                 $unusual = $hit ? ['usual' => round($hit['expected']), 'score' => round($hit['z'], 1)] : false;
@@ -78,6 +82,11 @@ final class PeriodContext
         }
 
         $run = DB::table('analytics_model_runs')->max('run_id');
+        // A run stores month keys of the mode it was built in; after a switch it must be re-run (analytics:run).
+        $runMode = $run ? json_decode((string) DB::table('analytics_simulations')->where('run_id', $run)->where('kind', 'period_mode')->value('result'), true)['mode'] ?? Period::CALENDAR : null;
+        if ($runMode !== null && $runMode !== Period::mode()) {
+            $run = null;
+        }
         $forecast = [];
         if ($run) {
             $chosen = DB::table('analytics_model_runs')->where('run_id', $run)->where('chosen', true)->whereIn('series', ['income', 'core'])->get()->keyBy('series');
@@ -87,7 +96,7 @@ final class PeriodContext
             }
         }
         $anomalies = $run ? DB::table('analytics_anomalies')->where('run_id', $run)->where('kind', 'month')->whereIn('series', ['income', 'expense', 'core'])
-            ->whereBetween('month', [$s->format('Y-m'), $e->format('Y-m')])->get(['series', 'month', 'value', 'expected', 'reason'])->map(fn($a) => (array) $a)->all() : [];
+            ->whereBetween('month', [Period::monthKey($s), Period::monthKey($e)])->get(['series', 'month', 'value', 'expected', 'reason'])->map(fn($a) => (array) $a)->all() : [];
         $transactions = $run ? DB::table('analytics_anomalies as a')->join('expense_calculations as x', 'x.id', '=', 'a.expense_calculation_id')
             ->join('categories as c', 'c.id', '=', 'x.category_id')->where('a.run_id', $run)->where('a.kind', 'transaction')
             ->whereBetween('x.date', [$s->toDateString(), $e->toDateString()])->get(['x.date', 'x.name', 'x.amount', 'c.name as category', 'a.reason'])->all() : [];
@@ -125,7 +134,7 @@ final class PeriodContext
     /** Explanation for this period, cached per analytics run so the AI is asked once per period. */
     private static function insights(array $ctx): array
     {
-        $report = "period:{$ctx['from']}:{$ctx['to']}";
+        $report = "period:{$ctx['from']}:{$ctx['to']}" . (Period::isOfficial() ? ':official' : '');
         $cached = DB::table('analytics_insights')->where('run_id', $ctx['run'])->where('report', $report)->first();
         if ($cached) {
             return ['source' => $cached->source, 'model' => $cached->model, 'rejected' => $cached->rejected,

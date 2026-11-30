@@ -3,7 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Services\FinancialAnalyticsService;
-use Carbon\Carbon;
+use App\Support\Period;
 
 /**
  * Reshapes FinancialAnalyticsService::anomalies()/livePace() into one
@@ -18,7 +18,8 @@ class AnomalyDetector
     public static function detect(int $year, int $month): array
     {
         $analytics = new FinancialAnalyticsService();
-        $daysInMonth = Carbon::create($year, $month, 1)->daysInMonth;
+        [$ps, $pe] = Period::monthRange($year, $month);
+        $daysInMonth = $ps->diffInDays($pe) + 1;
 
         $monthEnd = collect($analytics->anomalies($year, $month))
             ->filter(fn($row) => $row['over_percent'] >= self::VARIANCE_FLOOR)

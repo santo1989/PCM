@@ -68,7 +68,7 @@ class HandCashController extends Controller
                 $exportRangeStart = request('balance_date_start');
                 $exportRangeEnd = request('balance_date_end');
                 if (!$exportRangeStart && !$exportRangeEnd) {
-                    $exportRangeStart = now()->startOfMonth()->toDateString();
+                    $exportRangeStart = \App\Support\Period::currentMonth()[0]->toDateString();
                     $exportRangeEnd = now()->toDateString();
                 }
                 $exportQuery->when($exportRangeStart, fn($q) => $q->whereDate('date', '>=', $exportRangeStart))

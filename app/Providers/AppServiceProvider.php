@@ -37,17 +37,19 @@ class AppServiceProvider extends ServiceProvider
             // are derived from the End Date, defaulting to the current month. Bounded by
             // the earliest transaction on record through today.
             $minDataDate = ExpenseCalculation::min('date');
-            $startDate = request('start_date') ?? now()->startOfMonth()->toDateString();
+            $startDate = request('start_date') ?? \App\Support\Period::currentMonth()[0]->toDateString();
             $endDate = request('end_date') ?? now()->toDateString();
 
-            $currentYear = (int) \Carbon\Carbon::parse($endDate)->year;
-            $currentMonth = (int) \Carbon\Carbon::parse($endDate)->month;
+            $endMonth = \App\Support\Period::monthOf($endDate); // label month (official: 26th rolls into next month)
+            $currentYear = (int) $endMonth->year;
+            $currentMonth = (int) $endMonth->month;
 
             // Last 12 months summary + per-month category totals for the detail modals,
             // from one grouped query (was 6 queries per month plus 2 per category per month).
-            $grouped = ExpenseCalculation::whereYear('date', $currentYear)
-                ->groupBy(DB::raw('MONTH(date)'), 'types', 'rules', 'category_id')
-                ->select(DB::raw('MONTH(date) as m'), 'types', 'rules', 'category_id', DB::raw('SUM(amount) as total'))
+            $sqlDate = \App\Support\Period::sqlDate('date');
+            $grouped = \App\Support\Period::whereYear(ExpenseCalculation::query(), $currentYear)
+                ->groupBy(DB::raw('MONTH(' . $sqlDate . ')'), 'types', 'rules', 'category_id')
+                ->select(DB::raw('MONTH(' . $sqlDate . ') as m'), 'types', 'rules', 'category_id', DB::raw('SUM(amount) as total'))
                 ->get();
 
             $monthlyData = [];
@@ -76,54 +78,50 @@ class AppServiceProvider extends ServiceProvider
             }
 
             // Exports tab data
+            $monthBounds = array_map(fn($d) => $d->toDateString(), \App\Support\Period::monthRange($currentYear, $currentMonth));
+            $yearBounds = array_map(fn($d) => $d->toDateString(), \App\Support\Period::yearRange($currentYear));
             $thisMonthtotalIncome = ExpenseCalculation::where('types', 'INCOME')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->sum('amount');
             $thisMonthIncome = ExpenseCalculation::where('types', 'INCOME')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as totalIncome'))
                 ->orderBy('totalIncome', 'desc')
                 ->get();
 
             $thisMonthExpense = ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as totalExpense'))
                 ->orderBy('totalExpense', 'desc')
                 ->get();
 
             $thisMonthneeds = ExpenseCalculation::Where('rules', 'NEEDS')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->sum('amount');
 
             $thisMonthwants = ExpenseCalculation::Where('rules', 'WANTS')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->sum('amount');
 
             $thisMonthsavings = ExpenseCalculation::Where('rules', 'SAVINGS')
-                ->whereMonth('date', $currentMonth)
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $monthBounds)
                 ->sum('amount');
 
             $thisYeartotalIncome = ExpenseCalculation::where('types', 'INCOME')
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $yearBounds)
                 ->sum('amount');
 
             $thisYearIncome = ExpenseCalculation::Where('types', 'INCOME')
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $yearBounds)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as totalIncomeYear'))
                 ->orderBy('totalIncomeYear', 'desc')
                 ->get();
 
             $thisYearExpense = ExpenseCalculation::Where('types', 'EXPENSE')
-                ->whereYear('date', $currentYear)
+                ->whereBetween('date', $yearBounds)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as totalExpenseYear'))
                 ->orderBy('totalExpenseYear', 'desc')

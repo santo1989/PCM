@@ -9,6 +9,7 @@ use App\Models\ProjectedExpense;
 use App\Services\AI\MLPipeline;
 use Illuminate\Http\Request;
 use App\Http\Requests\HandCashRequest;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -31,7 +32,7 @@ class ReportController extends Controller
         // range at the first/last month. Bounded by the earliest transaction
         // on record through today.
         $minDataDate = ExpenseCalculation::min('date');
-        $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
+        $startDate = $request->get('start_date', Period::currentMonth()[0]->toDateString());
         $endDate = $request->get('end_date', now()->toDateString());
 
         $rangeStart = Carbon::parse($startDate)->startOfDay();
@@ -98,13 +99,14 @@ class ReportController extends Controller
         $rangeStartDate = $rangeStart->toDateString();
         $rangeEndDate = $rangeEnd->toDateString();
         $categoryNames = Category::pluck('name', 'id');
+        $pd = Period::sqlDate('date');
 
         $typeRows = ExpenseCalculation::whereIn('types', ['INCOME', 'EXPENSE'])
             ->whereBetween('date', [$rangeStartDate, $rangeEndDate])
-            ->groupBy(DB::raw('YEAR(date)'), DB::raw('MONTH(date)'), 'types', 'category_id')
+            ->groupBy(DB::raw("YEAR($pd)"), DB::raw("MONTH($pd)"), 'types', 'category_id')
             ->select(
-                DB::raw('YEAR(date) as y'),
-                DB::raw('MONTH(date) as m'),
+                DB::raw("YEAR($pd) as y"),
+                DB::raw("MONTH($pd) as m"),
                 'types',
                 'category_id',
                 DB::raw('SUM(amount) as total')
@@ -113,10 +115,10 @@ class ReportController extends Controller
 
         $ruleRows = ExpenseCalculation::whereIn('rules', ['NEEDS', 'WANTS', 'SAVINGS'])
             ->whereBetween('date', [$rangeStartDate, $rangeEndDate])
-            ->groupBy(DB::raw('YEAR(date)'), DB::raw('MONTH(date)'), 'rules')
+            ->groupBy(DB::raw("YEAR($pd)"), DB::raw("MONTH($pd)"), 'rules')
             ->select(
-                DB::raw('YEAR(date) as y'),
-                DB::raw('MONTH(date) as m'),
+                DB::raw("YEAR($pd) as y"),
+                DB::raw("MONTH($pd) as m"),
                 'rules',
                 DB::raw('SUM(amount) as total')
             )
@@ -134,14 +136,15 @@ class ReportController extends Controller
 
         $monthlyData = [];
 
-        $cursor = $rangeStart->copy()->startOfMonth();
-        $lastMonth = $rangeEnd->copy()->startOfMonth();
+        $cursor = Period::monthOf($rangeStart);
+        $lastMonth = Period::monthOf($rangeEnd);
 
         while ($cursor->lte($lastMonth)) {
             $m = (int) $cursor->month;
             $y = (int) $cursor->year;
-            $monthStart = $cursor->copy()->startOfMonth()->max($rangeStart);
-            $monthEnd = $cursor->copy()->endOfMonth()->min($rangeEnd);
+            [$pStart, $pEnd] = Period::monthRange($y, $m);
+            $monthStart = $pStart->max($rangeStart);
+            $monthEnd = $pEnd->min($rangeEnd);
 
             if (!isset($monthlyData[$m])) {
                 $monthlyData[$m] = ['month' => $m, 'label' => $cursor->format('F'), 'years' => []] + $emptyBucket();
@@ -212,15 +215,16 @@ class ReportController extends Controller
             $startDate = request('start_date');
             $endDate = request('end_date');
         } else {
-            $startDate = now()->startOfMonth()->format('Y-m-d');
-            $endDate = now()->endOfMonth()->format('Y-m-d');
+            [$cmStart, $cmEnd] = Period::currentMonth();
+            $startDate = $cmStart->format('Y-m-d');
+            $endDate = $cmEnd->format('Y-m-d');
         }
 
         // Bounds for the date inputs: earliest transaction on record through today.
         $minDataDate = ExpenseCalculation::min('date');
 
-        $currentMonth = Carbon::parse($startDate)->format('m');
-        $currentYear = Carbon::parse($startDate)->format('Y');
+        $currentMonth = Period::monthOf($startDate)->format('m');
+        $currentYear = Period::monthOf($startDate)->format('Y');
 
         // Income for the month (individual transactions sorted by amount descending)
         $thisMonthIncome = ExpenseCalculation::with('category')
@@ -263,14 +267,14 @@ class ReportController extends Controller
         // Genuine calendar-year totals for the year the selected period falls in (year-to-date context)
         $thisYearIncome = ExpenseCalculation::with('category')
             ->where('types', 'INCOME')
-            ->whereYear('date', $currentYear)
+            ->where(fn($q) => Period::whereYear($q, (int) $currentYear))
             ->orderBy('amount', 'desc')
             ->get();
 
         // Calendar-year income grouped by category (sorted by total amount descending)
         $thisYearIncomecategory = ExpenseCalculation::with('category')
             ->where('types', 'INCOME')
-            ->whereYear('date', $currentYear)
+            ->where(fn($q) => Period::whereYear($q, (int) $currentYear))
             ->groupBy('category_id')
             ->select('category_id', DB::raw('SUM(amount) as totalIncomeYear'))
             ->orderBy('totalIncomeYear', 'desc')
@@ -279,7 +283,7 @@ class ReportController extends Controller
         // Calendar-year expenses grouped by category (sorted by total amount descending)
         $thisYearExpense = ExpenseCalculation::with('category')
             ->where('types', 'EXPENSE')
-            ->whereYear('date', $currentYear)
+            ->where(fn($q) => Period::whereYear($q, (int) $currentYear))
             ->groupBy('category_id')
             ->select('category_id', DB::raw('SUM(amount) as totalExpenseYear'))
             ->orderBy('totalExpenseYear', 'desc')
@@ -393,25 +397,27 @@ class ReportController extends Controller
     private function incomeAllocation(string $startDate, string $endDate): array
     {
         $share = config('finance.income_allocation');
-        $ym = DB::raw("DATE_FORMAT(date, '%Y-%m')");
+        $pd = Period::sqlDate('date');
+        $ym = DB::raw("DATE_FORMAT($pd, '%Y-%m')");
 
         $salary = ExpenseCalculation::where('types', 'INCOME')->where('category_id', 1)
             ->whereBetween('date', [$startDate, $endDate])
-            ->groupBy($ym)->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy($ym)->selectRaw("DATE_FORMAT($pd, '%Y-%m') as ym, SUM(amount) as total")
             ->pluck('total', 'ym');
         $expense = ExpenseCalculation::where('types', 'EXPENSE')
             ->whereBetween('date', [$startDate, $endDate])
-            ->groupBy($ym, 'rules')->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, rules, SUM(amount) as total")
+            ->groupBy($ym, 'rules')->selectRaw("DATE_FORMAT($pd, '%Y-%m') as ym, rules, SUM(amount) as total")
             ->get()->groupBy('ym');
         $invest = HandCash::where('rules', 'INVESTMENT')
             ->whereBetween('date', [$startDate, $endDate])
             ->groupBy($ym)
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, SUM(CASE WHEN types = 'SAVE' THEN amount ELSE -amount END) as total")
+            ->selectRaw("DATE_FORMAT($pd, '%Y-%m') as ym, SUM(CASE WHEN types = 'SAVE' THEN amount ELSE -amount END) as total")
             ->pluck('total', 'ym');
 
         $rows = [];
-        $cursor = Carbon::parse($startDate)->startOfMonth();
-        while ($cursor->lte(Carbon::parse($endDate))) {
+        $cursor = Period::monthOf($startDate);
+        $lastMonth = Period::monthOf($endDate);
+        while ($cursor->lte($lastMonth)) {
             $key = $cursor->format('Y-m');
             $byRule = collect($expense[$key] ?? [])->pluck('total', 'rules');
             $income = (float) ($salary[$key] ?? 0);
@@ -568,7 +574,7 @@ class ReportController extends Controller
             'actualSavingsRatePercent' => $totalIncome > 0 ? (($totalIncome - $totalExpenses) / $totalIncome) * 100 : 0,
             'topExpenseRule' => $expenseRuleTotals->keys()->first(),
             'topExpenseRuleAmount' => $expenseRuleTotals->first(),
-            'yearsInvesting' => max(now()->year - self::INVESTMENT_START_YEAR, 0),
+            'yearsInvesting' => max(Period::yearOf(now()) - self::INVESTMENT_START_YEAR, 0),
             'assetAllocation' => $assetAllocation,
             'currentInvestedBalance' => $currentInvestedBalance,
             'assumedAnnualReturn' => $assumedAnnualReturn,
@@ -590,12 +596,12 @@ class ReportController extends Controller
         // Yearly investment growth from the employment start year through the current year,
         // using the same 30% base + 10%/yr ramp (capped 80%) as the per-transaction calculation above.
         $startYear = self::INVESTMENT_START_YEAR;
-        $currentYear = now()->year;
+        $currentYear = Period::yearOf(now());
 
         $growthData = [];
 
         for ($year = $startYear; $year <= $currentYear; $year++) {
-            $yearlyIncome = (float) ExpenseCalculation::whereYear('date', $year)
+            $yearlyIncome = (float) ExpenseCalculation::where(fn($q) => Period::whereYear($q, $year))
                 ->where('types', 'INCOME')->where('category_id', 1)
                 ->sum('amount');
 
@@ -717,15 +723,16 @@ class ReportController extends Controller
 
         // ========== NEW: Multi-Year Monthly Averages ==========
         // Get multi-year monthly averages for each category
+        $pd = Period::sqlDate('date');
         $multiYearMonthlyAverages = ExpenseCalculation::where('types', 'EXPENSE')
             ->whereIn('category_id', $categories->pluck('id')->toArray())
-            ->groupBy('category_id', DB::raw('MONTH(date)'))
+            ->groupBy('category_id', DB::raw("MONTH($pd)"))
             ->select(
                 'category_id',
-                DB::raw('MONTH(date) as month'),
+                DB::raw("MONTH($pd) as month"),
                 DB::raw('AVG(amount) as avg_amount'),
                 DB::raw('SUM(amount) as total_amount'),
-                DB::raw('COUNT(DISTINCT YEAR(date)) as years_count'),
+                DB::raw("COUNT(DISTINCT YEAR($pd)) as years_count"),
                 DB::raw('COUNT(*) as transaction_count')
             )
             ->orderBy('category_id')
@@ -748,12 +755,12 @@ class ReportController extends Controller
         // Get overall multi-year monthly averages (across all categories)
         $overallMultiYearMonthlyAverages = ExpenseCalculation::where('types', 'EXPENSE')
             ->whereIn('category_id', $categories->pluck('id')->toArray())
-            ->groupBy(DB::raw('MONTH(date)'))
+            ->groupBy(DB::raw("MONTH($pd)"))
             ->select(
-                DB::raw('MONTH(date) as month'),
+                DB::raw("MONTH($pd) as month"),
                 DB::raw('AVG(amount) as avg_amount'),
                 DB::raw('SUM(amount) as total_amount'),
-                DB::raw('COUNT(DISTINCT YEAR(date)) as years_count'),
+                DB::raw("COUNT(DISTINCT YEAR($pd)) as years_count"),
                 DB::raw('COUNT(*) as transaction_count')
             )
             ->orderBy('month')
@@ -772,30 +779,28 @@ class ReportController extends Controller
         }
 
         // Get total income for the current month
+        $thisLabel = Period::monthOf(now());
         $totalMonthlyIncome = ExpenseCalculation::where('category_id', 1)
-            ->whereYear('date', now()->year)
-            ->whereMonth('date', now()->month)
+            ->where(fn($q) => Period::whereMonth($q, $thisLabel->year, $thisLabel->month))
             ->sum('amount');
 
         // Calculate monthly actual limit according to finance rules
         $dpsThisMonth = HandCash::where('rules', 'DPS')
             ->where('types', 'SAVE')
-            ->whereYear('date', now()->year)
-            ->whereMonth('date', now()->month)
+            ->where(fn($q) => Period::whereMonth($q, $thisLabel->year, $thisLabel->month))
             ->sum('amount');
 
         $islamicDpsThisMonth = HandCash::where('rules', 'ISLAMIC_DPS')
             ->where('types', 'SAVE')
-            ->whereYear('date', now()->year)
-            ->whereMonth('date', now()->month)
+            ->where(fn($q) => Period::whereMonth($q, $thisLabel->year, $thisLabel->month))
             ->sum('amount');
 
         $MonthlyactualLimitExpense = max(0, ($totalMonthlyIncome - $dpsThisMonth - $islamicDpsThisMonth) * 0.7);
 
-        $aiRangeStart = $hasDateRange ? Carbon::parse($startDate)->startOfDay() : now()->startOfMonth();
-        $aiRangeEnd = $hasDateRange ? Carbon::parse($endDate)->endOfDay() : now()->endOfMonth();
+        $aiRangeStart = $hasDateRange ? Carbon::parse($startDate)->startOfDay() : Period::currentMonth()[0];
+        $aiRangeEnd = $hasDateRange ? Carbon::parse($endDate)->endOfDay() : Period::currentMonth()[1];
         $aiInsights = MLPipeline::run($aiRangeStart, $aiRangeEnd);
-        $nextMonth = now()->addMonthNoOverflow()->startOfMonth();
+        $nextMonth = Period::monthOf(now())->addMonthNoOverflow();
         $reduction = max(0, min(0.9, (float) request('reduction_percent', 0)));
         $predictor = null;
         $make = function () use (&$predictor) { return $predictor ??= new \App\Services\BudgetPredictor(); };
@@ -822,10 +827,10 @@ class ReportController extends Controller
     {
         return view('backend.reports.interactive_dashboard', [
             'minDataDate' => ExpenseCalculation::min('date'),
-            'startDate' => request('start_date', now()->startOfMonth()->toDateString()),
+            'startDate' => request('start_date', Period::currentMonth()[0]->toDateString()),
             'endDate' => request('end_date', now()->toDateString()),
             'outlook' => MLPipeline::run(
-                Carbon::parse(request('start_date', now()->startOfMonth()->toDateString()))->startOfDay(),
+                Carbon::parse(request('start_date', Period::currentMonth()[0]->toDateString()))->startOfDay(),
                 Carbon::parse(request('end_date', now()->toDateString()))->endOfDay()
             )['outlook'] ?? null,
         ]);
@@ -837,8 +842,8 @@ class ReportController extends Controller
      */
     public function interactiveDashboardAI(Request $request)
     {
-        $start = $request->filled('start_date') ? Carbon::parse($request->get('start_date'))->startOfDay() : now()->startOfMonth();
-        $end = $request->filled('end_date') ? Carbon::parse($request->get('end_date'))->endOfDay() : now()->endOfMonth();
+        $start = $request->filled('start_date') ? Carbon::parse($request->get('start_date'))->startOfDay() : Period::currentMonth()[0];
+        $end = $request->filled('end_date') ? Carbon::parse($request->get('end_date'))->endOfDay() : Period::currentMonth()[1];
 
         return response()->json(MLPipeline::run($start, $end));
     }
@@ -848,8 +853,8 @@ class ReportController extends Controller
      */
     public function interactiveDashboardSummary(Request $request)
     {
-        $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
-        $endDate = $request->get('end_date', now()->endOfMonth()->toDateString());
+        $startDate = $request->get('start_date', Period::currentMonth()[0]->toDateString());
+        $endDate = $request->get('end_date', Period::currentMonth()[1]->toDateString());
         $cacheKey = "dashboard:summary:{$startDate}:{$endDate}";
         $data = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($startDate, $endDate) {
             $totalIncome = ExpenseCalculation::where('types', 'INCOME')
@@ -884,29 +889,22 @@ class ReportController extends Controller
      */
     public function interactiveDashboardMonthlyTrend(Request $request)
     {
-        $cacheKey = 'dashboard:monthly_trend:last12';
+        $cacheKey = 'dashboard:monthly_trend:last12:' . Period::mode();
         $payload = Cache::remember($cacheKey, now()->addMinutes(5), function () {
-            $end = now();
-            $start = now()->subMonths(11);
-
             $months = [];
             $incomeSeries = [];
             $expenseSeries = [];
 
-            for ($dt = $start->copy(); $dt->lte($end); $dt->addMonth()) {
-                $m = $dt->month;
-                $y = $dt->year;
-                $label = $dt->format('Y-m');
-                $months[] = $label;
+            for ($i = 11; $i >= 0; $i--) {
+                [$from, $to] = Period::monthsAgo($i);
+                $months[] = Period::monthKey($to);
 
                 $incomeSeries[] = (float) ExpenseCalculation::where('types', 'INCOME')
-                    ->whereYear('date', $y)
-                    ->whereMonth('date', $m)
+                    ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
                     ->sum('amount');
 
                 $expenseSeries[] = (float) ExpenseCalculation::where('types', 'EXPENSE')
-                    ->whereYear('date', $y)
-                    ->whereMonth('date', $m)
+                    ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
                     ->sum('amount');
             }
 
@@ -921,8 +919,8 @@ class ReportController extends Controller
      */
     public function interactiveDashboardCategoryBreakdown(Request $request)
     {
-        $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
-        $endDate = $request->get('end_date', now()->endOfMonth()->toDateString());
+        $startDate = $request->get('start_date', Period::currentMonth()[0]->toDateString());
+        $endDate = $request->get('end_date', Period::currentMonth()[1]->toDateString());
         $cacheKey = "dashboard:category_breakdown:{$startDate}:{$endDate}";
         $data = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($startDate, $endDate) {
             $items = ExpenseCalculation::where('types', 'EXPENSE')
@@ -975,8 +973,8 @@ class ReportController extends Controller
      */
     public function interactiveDashboardTopCategories(Request $request)
     {
-        $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
-        $endDate = $request->get('end_date', now()->endOfMonth()->toDateString());
+        $startDate = $request->get('start_date', Period::currentMonth()[0]->toDateString());
+        $endDate = $request->get('end_date', Period::currentMonth()[1]->toDateString());
         $limit = (int) $request->get('limit', 8);
 
         $items = ExpenseCalculation::where('types', 'EXPENSE')
@@ -1052,7 +1050,7 @@ class ReportController extends Controller
     {
         // Next month's budget from BudgetPredictor (seasonal run-rate, learned bias,
         // cut to 70% of salary). Values the user edited in the Preview modal win.
-        $nextMonth = Carbon::now()->addMonthNoOverflow()->startOfMonth();
+        $nextMonth = Period::monthOf(now())->addMonthNoOverflow();
         $plan = (new \App\Services\BudgetPredictor())->predict($nextMonth, floatval(request()->get('reduction_percent', 0.10)));
 
         if ($plan['income'] <= 0) {
@@ -1079,8 +1077,7 @@ class ReportController extends Controller
         }
 
         // Replace (not duplicate) any budget already saved for next month.
-        ProjectedExpense::whereYear('date', $nextMonth->year)
-            ->whereMonth('date', $nextMonth->month)
+        ProjectedExpense::where(fn($q) => Period::whereMonth($q, $nextMonth->year, $nextMonth->month))
             ->delete();
 
         // Save the new projected budget
@@ -1100,7 +1097,7 @@ class ReportController extends Controller
 
     public function exportYearlyReport(Request $request)
     {
-        $rangeStart = Carbon::parse($request->get('start_date', now()->startOfMonth()->toDateString()))->startOfDay();
+        $rangeStart = Carbon::parse($request->get('start_date', Period::currentMonth()[0]->toDateString()))->startOfDay();
         $rangeEnd = Carbon::parse($request->get('end_date', now()->toDateString()))->endOfDay();
         if ($rangeStart->gt($rangeEnd)) {
             [$rangeStart, $rangeEnd] = [$rangeEnd->copy()->startOfDay(), $rangeStart->copy()->endOfDay()];
@@ -1118,8 +1115,8 @@ class ReportController extends Controller
 
     public function exportMonthlyReport(Request $request)
     {
-        $startDate = $request->get('start_date', now()->startOfMonth()->format('Y-m-d'));
-        $endDate = $request->get('end_date', now()->endOfMonth()->format('Y-m-d'));
+        $startDate = $request->get('start_date', Period::currentMonth()[0]->format('Y-m-d'));
+        $endDate = $request->get('end_date', Period::currentMonth()[1]->format('Y-m-d'));
 
         return \Maatwebsite\Excel\Facades\Excel::download(
             new \App\Exports\MonthlyReportExport($startDate, $endDate),
@@ -1145,13 +1142,13 @@ class ReportController extends Controller
     {
         return \Maatwebsite\Excel\Facades\Excel::download(
             new \App\Exports\BudgetProjectionExport($request->get('start_date'), $request->get('end_date')),
-            'budget-projection-' . now()->format('Y-m') . '.xlsx'
+            'budget-projection-' . Period::monthKey(now()) . '.xlsx'
         );
     }
 
     public function exportInteractiveDashboard(Request $request)
     {
-        $year = (int) $request->get('year', now()->year);
+        $year = (int) $request->get('year', Period::yearOf(now()));
         $month = $request->get('month') ? (int) $request->get('month') : null;
 
         return \Maatwebsite\Excel\Facades\Excel::download(

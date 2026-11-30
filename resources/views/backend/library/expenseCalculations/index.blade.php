@@ -107,14 +107,13 @@
                             </a>
 
                             @php
+                                $pm = App\Support\Period::currentMonth();
                                 $this_month_income = App\Models\ExpenseCalculation::where('types', 'INCOME')
-                                    ->whereMonth('date', date('m'))
-                                    ->whereYear('date', date('Y'))
+                                    ->whereBetween('date', [$pm[0]->toDateString(), $pm[1]->toDateString()])
                                     ->sum('amount');
                                 // dd($this_month_income);
                                 $this_month_expense = App\Models\ExpenseCalculation::where('types', 'EXPENSE')
-                                    ->whereMonth('date', date('m'))
-                                    ->whereYear('date', date('Y'))
+                                    ->whereBetween('date', [$pm[0]->toDateString(), $pm[1]->toDateString()])
                                     ->sum('amount');
                                 // dd($this_month_expense);
                                 $all_time_income = App\Models\ExpenseCalculation::where('types', 'INCOME')->sum(
@@ -130,7 +129,7 @@
                                 // grouped query (was one query per category per table/chart).
                                 $categoryTotals = App\Models\ExpenseCalculation::whereIn('types', ['INCOME', 'EXPENSE'])
                                     ->groupBy('types', 'category_id')
-                                    ->selectRaw('types, category_id, SUM(amount) as all_total, SUM(CASE WHEN date BETWEEN ? AND ? THEN amount ELSE 0 END) as month_total', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()])
+                                    ->selectRaw('types, category_id, SUM(amount) as all_total, SUM(CASE WHEN date BETWEEN ? AND ? THEN amount ELSE 0 END) as month_total', [$pm[0]->toDateString(), $pm[1]->toDateString()])
                                     ->get();
                                 $categoryBreakdown = [];
                                 foreach (['INCOME', 'EXPENSE'] as $breakdownType) {

@@ -5,6 +5,7 @@ namespace App\Services\Analytics;
 use App\Models\Category;
 use App\Models\ExpenseCalculation;
 use App\Services\FinancialAnalyticsService;
+use App\Support\Period;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -23,11 +24,11 @@ class ForecastingEngine
         $history = [];
 
         for ($i = self::HISTORY_MONTHS; $i >= 1; $i--) {
-            $cursor = now()->subMonths($i);
+            $range = Period::monthsAgo($i);
             $history[] = [
-                'label' => $cursor->format('M Y'),
+                'label' => $range[1]->format('M Y'),
                 'total' => (float) ExpenseCalculation::where('types', 'EXPENSE')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                    ->whereBetween('date', [$range[0]->toDateString(), $range[1]->toDateString()])
                     ->sum('amount'),
             ];
         }
@@ -36,7 +37,7 @@ class ForecastingEngine
 
         $forecastLabels = [];
         for ($i = 0; $i < $periodsAhead; $i++) {
-            $forecastLabels[] = now()->copy()->addMonths($i)->format('M Y');
+            $forecastLabels[] = Period::monthOf(now())->addMonthsNoOverflow($i)->format('M Y');
         }
 
         return [
@@ -53,10 +54,10 @@ class ForecastingEngine
         $monthlyTotals = [];
 
         for ($i = self::HISTORY_MONTHS; $i >= 1; $i--) {
-            $cursor = now()->subMonths($i);
+            $range = Period::monthsAgo($i);
             $monthlyTotals[] = (float) ExpenseCalculation::where('types', 'EXPENSE')
                 ->where('category_id', $categoryId)
-                ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                ->whereBetween('date', [$range[0]->toDateString(), $range[1]->toDateString()])
                 ->sum('amount');
         }
 
@@ -81,15 +82,16 @@ class ForecastingEngine
     public static function rangeOutlook(\Carbon\Carbon $start, \Carbon\Carbon $end, int $periodsAhead = 3): array
     {
         $analytics = new FinancialAnalyticsService();
-        $last = $end->copy()->startOfMonth();
-        $first = $start->copy()->startOfMonth();
+        $last = Period::monthOf($end);
+        $first = Period::monthOf($start);
         $months = min(max($first->diffInMonths($last) + 1, 6), 24);
         $first = $last->copy()->subMonthsNoOverflow($months - 1);
+        $ym = "DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')";
 
         $rows = ExpenseCalculation::whereIn('types', ['INCOME', 'EXPENSE'])
-            ->whereBetween('date', [$first->toDateString(), $last->copy()->endOfMonth()->toDateString()])
-            ->groupBy(DB::raw("DATE_FORMAT(date, '%Y-%m')"), 'types', 'category_id')
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, types, category_id, SUM(amount) as total")
+            ->whereBetween('date', [Period::monthRange($first->year, $first->month)[0]->toDateString(), Period::monthRange($last->year, $last->month)[1]->toDateString()])
+            ->groupBy(DB::raw($ym), 'types', 'category_id')
+            ->selectRaw("$ym as ym, types, category_id, SUM(amount) as total")
             ->get();
 
         $labels = [];
@@ -182,16 +184,17 @@ class ForecastingEngine
     public static function forecastAllCategories(int $periodsAhead = 2): array
     {
         $analytics = new FinancialAnalyticsService();
+        $ym = "DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')";
         $months = [];
         for ($i = self::HISTORY_MONTHS; $i >= 1; $i--) {
-            $months[] = now()->subMonths($i)->format('Y-m');
+            $months[] = Period::monthOf(now())->subMonthsNoOverflow($i)->format('Y-m');
         }
 
         // Same history as forecastCategory(), for every category in one grouped query.
         $totals = ExpenseCalculation::where('types', 'EXPENSE')
-            ->whereIn(DB::raw("DATE_FORMAT(date, '%Y-%m')"), $months)
-            ->groupBy('category_id', DB::raw("DATE_FORMAT(date, '%Y-%m')"))
-            ->selectRaw("category_id, DATE_FORMAT(date, '%Y-%m') as ym, SUM(amount) as total")
+            ->whereIn(DB::raw($ym), $months)
+            ->groupBy('category_id', DB::raw($ym))
+            ->selectRaw("category_id, $ym as ym, SUM(amount) as total")
             ->get()
             ->groupBy('category_id')
             ->map(fn($g) => $g->pluck('total', 'ym'));

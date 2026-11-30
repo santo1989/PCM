@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\ExpenseCalculation;
 use App\Models\HandCash;
 use App\Models\ProjectedExpense;
+use App\Support\Period;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -63,11 +64,11 @@ class FinancialAnalyticsService
      */
     public function projectedMonthEndBalance(): float
     {
-        return Cache::remember('analytics:projected_month_end:' . now()->format('Ym'), now()->addMinutes(self::TTL_MINUTES), function () {
-            $start = now()->startOfMonth();
+        return Cache::remember('analytics:projected_month_end:' . Period::mode() . now()->format('Ym'), now()->addMinutes(self::TTL_MINUTES), function () {
+            [$start, $monthEnd] = Period::currentMonth();
             $today = now();
             $daysElapsed = max($start->diffInDays($today) + 1, 1);
-            $daysInMonth = now()->daysInMonth;
+            $daysInMonth = $start->diffInDays($monthEnd->copy()->startOfDay()) + 1;
 
             $incomeSoFar = (float) ExpenseCalculation::where('types', 'INCOME')
                 ->whereBetween('date', [$start->format('Y-m-d'), $today->format('Y-m-d')])
@@ -92,11 +93,10 @@ class FinancialAnalyticsService
      */
     public function budgetUtilization(int $year, int $month): array
     {
-        $key = "analytics:budget_utilization:{$year}:{$month}";
+        $key = "analytics:budget_utilization:" . Period::mode() . ":{$year}:{$month}";
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($year, $month) {
-            $projected = ProjectedExpense::whereYear('date', $year)
-                ->whereMonth('date', $month)
+            $projected = Period::whereMonth(ProjectedExpense::query(), $year, $month)
                 ->get()
                 ->keyBy('category_id');
 
@@ -104,9 +104,7 @@ class FinancialAnalyticsService
                 return [];
             }
 
-            $actual = ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereYear('date', $year)
-                ->whereMonth('date', $month)
+            $actual = Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $year, $month)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as total'))
                 ->pluck('total', 'category_id');
@@ -131,18 +129,16 @@ class FinancialAnalyticsService
     /** Rolling N-month average savings rate ((income - expense) / income), most recent N full months. */
     public function savingsRateTrend(int $months = 3): array
     {
-        $key = "analytics:savings_trend:{$months}:" . now()->format('Ym');
+        $key = "analytics:savings_trend:" . Period::mode() . ":{$months}:" . now()->format('Ym');
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($months) {
             $rates = [];
 
             for ($i = $months - 1; $i >= 0; $i--) {
-                $cursor = now()->subMonths($i);
-                $income = (float) ExpenseCalculation::where('types', 'INCOME')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                $cursor = Period::monthOf(now())->subMonthsNoOverflow($i);
+                $income = (float) Period::whereMonth(ExpenseCalculation::where('types', 'INCOME'), $cursor->year, $cursor->month)
                     ->sum('amount');
-                $expense = (float) ExpenseCalculation::where('types', 'EXPENSE')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                $expense = (float) Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $cursor->year, $cursor->month)
                     ->sum('amount');
 
                 $rates[] = [
@@ -165,13 +161,12 @@ class FinancialAnalyticsService
      */
     public function anomalies(int $year, int $month): array
     {
-        $key = "analytics:anomalies:{$year}:{$month}";
+        $key = "analytics:anomalies:" . Period::mode() . ":{$year}:{$month}";
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($year, $month) {
-            $currentMonthStart = Carbon::create($year, $month, 1);
+            $currentMonthStart = Period::monthRange($year, $month)[0];
 
-            $currentSpend = ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereYear('date', $year)->whereMonth('date', $month)
+            $currentSpend = Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $year, $month)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as total'))
                 ->pluck('total', 'category_id');
@@ -187,7 +182,7 @@ class FinancialAnalyticsService
                 $history = ExpenseCalculation::where('types', 'EXPENSE')
                     ->where('category_id', $categoryId)
                     ->where('date', '<', $currentMonthStart->format('Y-m-d'))
-                    ->groupBy(DB::raw('YEAR(date)'), DB::raw('MONTH(date)'))
+                    ->groupBy(DB::raw('YEAR(' . Period::sqlDate('date') . ')'), DB::raw('MONTH(' . Period::sqlDate('date') . ')'))
                     ->select(DB::raw('SUM(amount) as total'))
                     ->pluck('total')
                     ->map(fn($v) => (float) $v)
@@ -230,15 +225,16 @@ class FinancialAnalyticsService
      */
     public function livePace(int $year, int $month, int $historyMonths = 6): array
     {
-        $key = "analytics:live_pace:{$year}:{$month}:{$historyMonths}:" . now()->format('YmdH');
+        $key = "analytics:live_pace:" . Period::mode() . ":{$year}:{$month}:{$historyMonths}:" . now()->format('YmdH');
 
         return Cache::remember($key, now()->addMinutes(5), function () use ($year, $month, $historyMonths) {
-            $periodStart = Carbon::create($year, $month, 1)->startOfMonth();
-            $isCurrentMonth = $periodStart->isSameMonth(now());
-            $daysElapsed = $isCurrentMonth ? now()->day : $periodStart->daysInMonth;
+            $periodStart = Carbon::create($year, $month, 1)->startOfMonth(); // label month (1st of it)
+            [$rangeStart] = Period::monthRange($year, $month);
+            $daysInPeriod = $this->daysInPeriod($year, $month);
+            $isCurrentMonth = $periodStart->isSameMonth(Period::monthOf(now()));
+            $daysElapsed = $isCurrentMonth ? $rangeStart->diffInDays(now()->startOfDay()) + 1 : $daysInPeriod;
 
-            $currentSpend = ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereYear('date', $year)->whereMonth('date', $month)
+            $currentSpend = Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $year, $month)
                 ->groupBy('category_id')
                 ->select('category_id', DB::raw('SUM(amount) as total'))
                 ->pluck('total', 'category_id');
@@ -253,9 +249,9 @@ class FinancialAnalyticsService
             // All categories' prior-month totals in one grouped query (was one query per category per month).
             $history = ExpenseCalculation::where('types', 'EXPENSE')
                 ->whereIn('category_id', $currentSpend->keys())
-                ->whereBetween('date', [$periodStart->copy()->subMonths($historyMonths)->toDateString(), $periodStart->copy()->subDay()->toDateString()])
-                ->groupBy('category_id', DB::raw("DATE_FORMAT(date, '%Y-%m')"))
-                ->selectRaw("category_id, DATE_FORMAT(date, '%Y-%m') as ym, SUM(amount) as total")
+                ->whereBetween('date', [Period::monthRange(...self::ym($periodStart->copy()->subMonthsNoOverflow($historyMonths)))[0]->toDateString(), $rangeStart->copy()->subDay()->toDateString()])
+                ->groupBy('category_id', DB::raw("DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')"))
+                ->selectRaw("category_id, DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m') as ym, SUM(amount) as total")
                 ->get()
                 ->groupBy('category_id')
                 ->map(fn($g) => $g->pluck('total', 'ym'));
@@ -267,11 +263,11 @@ class FinancialAnalyticsService
                 // over up to $historyMonths prior fully-completed months that have any spend.
                 $historicalDailyPaces = [];
                 for ($i = 1; $i <= $historyMonths; $i++) {
-                    $cursor = $periodStart->copy()->subMonths($i);
+                    $cursor = $periodStart->copy()->subMonthsNoOverflow($i);
                     $monthTotal = (float) ($history[$categoryId][$cursor->format('Y-m')] ?? 0);
 
                     if ($monthTotal > 0) {
-                        $historicalDailyPaces[] = $monthTotal / $cursor->daysInMonth;
+                        $historicalDailyPaces[] = $monthTotal / $this->daysInPeriod($cursor->year, $cursor->month);
                     }
                 }
 
@@ -292,7 +288,7 @@ class FinancialAnalyticsService
                     'current_daily_pace' => $currentPace,
                     'historical_daily_pace' => $historicalDailyAvg,
                     'variance_percent' => $variancePercent,
-                    'projected_month_total' => $currentPace * $periodStart->daysInMonth,
+                    'projected_month_total' => $currentPace * $daysInPeriod,
                     'history_months_used' => count($historicalDailyPaces),
                 ];
             }
@@ -324,19 +320,17 @@ class FinancialAnalyticsService
      */
     public function investmentContributionTrend(int $months = 12): array
     {
-        $key = "analytics:investment_trend:{$months}:" . now()->format('Ym');
+        $key = "analytics:investment_trend:" . Period::mode() . ":{$months}:" . now()->format('Ym');
 
         return Cache::remember($key, now()->addMinutes(self::TTL_MINUTES), function () use ($months) {
             $series = [];
             $cumulative = 0.0;
 
             for ($i = $months - 1; $i >= 0; $i--) {
-                $cursor = now()->subMonths($i);
-                $save = (float) HandCash::where('rules', 'INVESTMENT')->where('types', 'SAVE')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                $cursor = Period::monthOf(now())->subMonthsNoOverflow($i);
+                $save = (float) Period::whereMonth(HandCash::where('rules', 'INVESTMENT')->where('types', 'SAVE'), $cursor->year, $cursor->month)
                     ->sum('amount');
-                $withdraw = (float) HandCash::where('rules', 'INVESTMENT')->where('types', 'WIDROWS')
-                    ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                $withdraw = (float) Period::whereMonth(HandCash::where('rules', 'INVESTMENT')->where('types', 'WIDROWS'), $cursor->year, $cursor->month)
                     ->sum('amount');
 
                 $cumulative += $save - $withdraw;
@@ -405,6 +399,18 @@ class FinancialAnalyticsService
         return compact('forecast', 'upper', 'lower', 'slope', 'intercept');
     }
 
+    private static function ym(Carbon $c): array
+    {
+        return [$c->year, $c->month];
+    }
+
+    /** Length in days of label month $year-$month (calendar: days in month; official: 26th..25th). */
+    private function daysInPeriod(int $year, int $month): int
+    {
+        [$a, $b] = Period::monthRange($year, $month);
+        return $a->diffInDays($b->copy()->startOfDay()) + 1;
+    }
+
     private function percentile(array $sortedValues, float $percentile): float
     {
         $count = count($sortedValues);
@@ -437,15 +443,18 @@ class FinancialAnalyticsService
     public static function forgetAll(): void
     {
         $now = now();
+        $label = Period::monthOf($now);
         Cache::forget('analytics:balance');
         Cache::forget('analytics:runway');
-        Cache::forget('analytics:projected_month_end:' . $now->format('Ym'));
-        Cache::forget('analytics:budget_utilization:' . $now->year . ':' . $now->month);
-        Cache::forget('analytics:anomalies:' . $now->year . ':' . $now->month);
-        Cache::forget("analytics:live_pace:{$now->year}:{$now->month}:6:" . $now->format('YmdH'));
-        foreach ([1, 3, 6, 12] as $months) {
-            Cache::forget("analytics:savings_trend:{$months}:" . $now->format('Ym'));
-            Cache::forget("analytics:investment_trend:{$months}:" . $now->format('Ym'));
+        foreach ([Period::CALENDAR, Period::OFFICIAL] as $mode) { // cache keys are per mode
+            Cache::forget('analytics:projected_month_end:' . $mode . $now->format('Ym'));
+            Cache::forget("analytics:budget_utilization:{$mode}:{$label->year}:{$label->month}");
+            Cache::forget("analytics:anomalies:{$mode}:{$label->year}:{$label->month}");
+            Cache::forget("analytics:live_pace:{$mode}:{$label->year}:{$label->month}:6:" . $now->format('YmdH'));
+            foreach ([1, 3, 6, 12] as $months) {
+                Cache::forget("analytics:savings_trend:{$mode}:{$months}:" . $now->format('Ym'));
+                Cache::forget("analytics:investment_trend:{$mode}:{$months}:" . $now->format('Ym'));
+            }
         }
     }
 }

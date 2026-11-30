@@ -265,8 +265,8 @@
                 <div class="modal-body">
                     <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
                         <button type="button" class="btn btn-outline-secondary" id="bvaPrev" aria-label="Previous month"><i class="bi bi-chevron-left"></i></button>
-                        <input type="month" class="form-control w-auto" id="bvaMonth" value="{{ now()->format('Y-m') }}"
-                            min="{{ $minDataDate ? \Carbon\Carbon::parse($minDataDate)->format('Y-m') : '' }}" max="{{ now()->format('Y-m') }}">
+                        <input type="month" class="form-control w-auto" id="bvaMonth" value="{{ \App\Support\Period::monthKey(now()) }}"
+                            min="{{ $minDataDate ? \App\Support\Period::monthKey($minDataDate) : '' }}" max="{{ \App\Support\Period::monthKey(now()) }}">
                         <button type="button" class="btn btn-outline-secondary" id="bvaNext" aria-label="Next month"><i class="bi bi-chevron-right"></i></button>
                         <span class="small text-muted" id="bvaSource"></span>
                     </div>

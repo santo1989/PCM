@@ -10,6 +10,8 @@
     <meta name="theme-color" content="#4f46e5" />
     <title>{{ trim($pageTitle ?? '') ?: 'Personal Cost Management' }}</title>
 
+    {{-- App-wide month definition for page scripts: 'official' = 26th..25th labelled by end month, 'calendar' = 1st..last --}}
+    <script>window.PCM_PERIOD = { mode: @json(\App\Support\Period::mode()), startDay: {{ \App\Support\Period::START_DAY }} };</script>
     {{-- Apply the saved/system theme before first paint so dark mode never flashes light --}}
     <script>
         (function () {

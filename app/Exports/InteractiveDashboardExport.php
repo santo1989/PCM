@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Category;
+use App\Support\Period;
 use App\Models\ExpenseCalculation;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\FromView;
@@ -21,16 +22,16 @@ class InteractiveDashboardExport implements FromView, ShouldAutoSize
 
     public function view(): \Illuminate\Contracts\View\View
     {
-        $totalIncome = (float) ExpenseCalculation::where('types', 'INCOME')->whereYear('date', $this->year)->sum('amount');
-        $totalExpense = (float) ExpenseCalculation::where('types', 'EXPENSE')->whereYear('date', $this->year)->sum('amount');
+        $totalIncome = (float) ExpenseCalculation::where('types', 'INCOME')->where(fn($q) => Period::whereYear($q, $this->year))->sum('amount');
+        $totalExpense = (float) ExpenseCalculation::where('types', 'EXPENSE')->where(fn($q) => Period::whereYear($q, $this->year))->sum('amount');
 
         $q = ExpenseCalculation::where('types', 'EXPENSE')
-            ->whereYear('date', $this->year)
+            ->where(fn($q) => Period::whereYear($q, $this->year))
             ->groupBy('category_id')
             ->select('category_id', DB::raw('SUM(amount) as total'));
 
         if ($this->month) {
-            $q->whereMonth('date', $this->month);
+            $q->where(fn($w) => Period::whereMonth($w, $this->year, $this->month));
         }
 
         $categoryBreakdown = $q->orderBy('total', 'desc')->get()->map(function ($row) {
@@ -39,8 +40,7 @@ class InteractiveDashboardExport implements FromView, ShouldAutoSize
         });
 
         $recentTransactions = ExpenseCalculation::with('category')
-            ->whereYear('date', $this->year)
-            ->when($this->month, fn($query) => $query->whereMonth('date', $this->month))
+            ->where(fn($w) => $this->month ? Period::whereMonth($w, $this->year, $this->month) : Period::whereYear($w, $this->year))
             ->orderBy('date', 'desc')
             ->limit(200)
             ->get();

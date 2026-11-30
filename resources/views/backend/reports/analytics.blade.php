@@ -18,7 +18,8 @@
             <div>
                 <h2 class="mb-1">Analytics</h2>
                 <div class="small">Forecasts with back-tested accuracy, unusual spending, regular payments, cash runway and Eid planning.
-                    @if ($run) Last computed {{ \Carbon\Carbon::parse($runAt)->format('d M Y, H:i') }}. @endif</div>
+                    @if ($run) Last computed {{ \Carbon\Carbon::parse($runAt)->format('d M Y, H:i') }}. @endif
+                    @if ($runModeStale ?? false)<div class="text-warning fw-semibold mt-1"><i class="bi bi-exclamation-triangle"></i> Computed with the other month method — press Recompute.</div>@endif</div>
             </div>
             <div class="d-flex gap-2 no-print">
                 @can('Admin')

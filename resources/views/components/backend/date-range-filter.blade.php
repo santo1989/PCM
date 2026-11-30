@@ -16,11 +16,11 @@
 @php
     $today = now();
     $presets = [
-        'This month' => [$today->copy()->startOfMonth(), $today],
-        'Last month' => [$today->copy()->subMonthNoOverflow()->startOfMonth(), $today->copy()->subMonthNoOverflow()->endOfMonth()],
-        'Last 3 months' => [$today->copy()->subMonthsNoOverflow(2)->startOfMonth(), $today],
-        'This year' => [$today->copy()->startOfYear(), $today],
-        'Last 12 months' => [$today->copy()->subMonthsNoOverflow(11)->startOfMonth(), $today],
+        'This month' => [\App\Support\Period::currentMonth()[0], $today],
+        'Last month' => \App\Support\Period::monthsAgo(1),
+        'Last 3 months' => [\App\Support\Period::monthsAgo(2)[0], $today],
+        'This year' => [\App\Support\Period::yearRange(\App\Support\Period::yearOf($today))[0], $today],
+        'Last 12 months' => [\App\Support\Period::monthsAgo(11)[0], $today],
         'All time' => [\Carbon\Carbon::parse($min ?: $today->copy()->subYears(5)), $today],
     ];
     $reset = url()->current();

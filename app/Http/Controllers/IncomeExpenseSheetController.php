@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
+use App\Support\Period;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -25,8 +26,9 @@ class IncomeExpenseSheetController extends Controller
 
     public function index(Request $request)
     {
-        $years = DB::table('expense_calculations')->selectRaw('DISTINCT YEAR(date) y')->whereNotNull('date')
-            ->union(DB::table('hand_cashes')->selectRaw('DISTINCT LEFT(date, 4) y')->whereNotNull('date'))
+        $sql = Period::sqlDate('date');
+        $years = DB::table('expense_calculations')->selectRaw("DISTINCT YEAR($sql) y")->whereNotNull('date')
+            ->union(DB::table('hand_cashes')->selectRaw("DISTINCT YEAR($sql) y")->whereNotNull('date'))
             ->pluck('y')->map(fn($y) => (int) $y)->unique()->sortDesc()->values();
 
         // All years side by side by default; a single year breaks down by month instead.
@@ -39,8 +41,8 @@ class IncomeExpenseSheetController extends Controller
         $filled = fn(array $v) => array_replace(array_fill_keys($keys, 0.0), $v);
 
         $byCategory = [];
-        foreach (DB::table('expense_calculations')->selectRaw('category_id, ' . ($all ? 'YEAR(date)' : 'MONTH(date)') . ' p, SUM(' . self::AMOUNT . ') total')
-            ->when(!$all, fn($q) => $q->whereYear('date', $year))->groupBy('category_id', 'p')->get() as $r) {
+        foreach (DB::table('expense_calculations')->selectRaw('category_id, ' . ($all ? "YEAR($sql)" : "MONTH($sql)") . ' p, SUM(' . self::AMOUNT . ') total')
+            ->when(!$all, fn($q) => Period::whereYear($q, $year))->groupBy('category_id', 'p')->get() as $r) {
             $byCategory[$r->category_id][$r->p] = (float) $r->total;
         }
         $item = fn($c) => ['name' => $c->name, 'months' => $filled($byCategory[$c->id] ?? [])];
@@ -68,10 +70,10 @@ class IncomeExpenseSheetController extends Controller
 
         // Hand cash per account (rules): SAVE adds, WIDROWS takes out.
         $rules = [];
-        foreach (DB::table('hand_cashes')->selectRaw('rules, ' . ($all ? 'LEFT(date, 4)' : 'MONTH(date)') . " p,
+        foreach (DB::table('hand_cashes')->selectRaw('rules, ' . ($all ? "YEAR($sql)" : "MONTH($sql)") . " p,
                 SUM(CASE WHEN types = 'SAVE' THEN " . self::AMOUNT . " ELSE 0 END) inn,
                 SUM(CASE WHEN types = 'WIDROWS' THEN " . self::AMOUNT . " ELSE 0 END) outt")
-            ->when(!$all, fn($q) => $q->where('date', 'like', $year . '-%'))->groupBy('rules', 'p')->orderBy('rules')->get() as $r) {
+            ->when(!$all, fn($q) => Period::whereYear($q, $year))->groupBy('rules', 'p')->orderBy('rules')->get() as $r) {
             $rules[$r->rules]['name'] = $r->rules;
             $rules[$r->rules]['in'][(int) $r->p] = (float) $r->inn;
             $rules[$r->rules]['out'][(int) $r->p] = (float) $r->outt;

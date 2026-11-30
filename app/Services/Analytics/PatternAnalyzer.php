@@ -3,6 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Models\ExpenseCalculation;
+use App\Support\Period;
 use Carbon\Carbon;
 
 /**
@@ -49,16 +50,16 @@ class PatternAnalyzer
         $savings = [];
 
         for ($i = $months - 1; $i >= 0; $i--) {
-            $cursor = now()->subMonths($i);
+            $range = Period::monthsAgo($i);
             $rows = ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereYear('date', $cursor->year)->whereMonth('date', $cursor->month)
+                ->whereBetween('date', [$range[0]->toDateString(), $range[1]->toDateString()])
                 ->groupBy('rules')
                 ->selectRaw('rules, SUM(amount) as total')
                 ->pluck('total', 'rules');
 
             $total = (float) $rows->sum();
 
-            $labels[] = $cursor->format('M Y');
+            $labels[] = $range[1]->format('M Y');
             $needs[] = $total > 0 ? ((float) ($rows['NEEDS'] ?? 0) / $total) * 100 : 0;
             $wants[] = $total > 0 ? ((float) ($rows['WANTS'] ?? 0) / $total) * 100 : 0;
             $savings[] = $total > 0 ? ((float) ($rows['SAVINGS'] ?? 0) / $total) * 100 : 0;
@@ -70,13 +71,13 @@ class PatternAnalyzer
     /** This calendar month vs. the same month in prior years — only emitted with >= 2 years of history. */
     public static function seasonalNotes(): array
     {
-        $currentMonth = now()->month;
-        $currentYear = now()->year;
+        $label = Period::monthOf(now());
+        $currentMonth = $label->month;
+        $currentYear = $label->year;
 
         $priorTotals = [];
         for ($i = 1; $i <= 3; $i++) {
-            $total = (float) ExpenseCalculation::where('types', 'EXPENSE')
-                ->whereYear('date', $currentYear - $i)->whereMonth('date', $currentMonth)
+            $total = (float) Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $currentYear - $i, $currentMonth)
                 ->sum('amount');
 
             if ($total > 0) {
@@ -88,8 +89,7 @@ class PatternAnalyzer
             return [];
         }
 
-        $currentTotal = (float) ExpenseCalculation::where('types', 'EXPENSE')
-            ->whereYear('date', $currentYear)->whereMonth('date', $currentMonth)
+        $currentTotal = (float) Period::whereMonth(ExpenseCalculation::where('types', 'EXPENSE'), $currentYear, $currentMonth)
             ->sum('amount');
 
         $priorAverage = array_sum($priorTotals) / count($priorTotals);
@@ -106,9 +106,9 @@ class PatternAnalyzer
             'type' => $change > 0 ? 'warning' : 'success',
             'message' => sprintf(
                 '%s spending is typically %s year-over-year — this %s is %s%.0f%% versus the average of the last %d years.',
-                now()->format('F'),
+                $label->format('F'),
                 $change > 0 ? 'higher' : 'lower',
-                now()->format('F'),
+                $label->format('F'),
                 $change > 0 ? '+' : '',
                 $change,
                 count($priorTotals)

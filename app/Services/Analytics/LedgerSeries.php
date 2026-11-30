@@ -2,6 +2,7 @@
 
 namespace App\Services\Analytics;
 
+use App\Support\Period;
 use Carbon\Carbon;
 use IntlCalendar;
 use Illuminate\Support\Facades\DB;
@@ -36,11 +37,17 @@ class LedgerSeries
         return (string) DB::table('expense_calculations')->min('date');
     }
 
+    /** SQL 'Y-m' label month of the date column, following the selected month mode. */
+    private static function ym(): string
+    {
+        return "DATE_FORMAT(" . Period::sqlDate('date') . ", '%Y-%m')";
+    }
+
     /** Every 'Y-m' from $from to $to inclusive. */
     public static function months(string $from, string $to): array
     {
         $out = [];
-        for ($c = Carbon::parse($from)->startOfMonth(), $end = Carbon::parse($to)->startOfMonth(); $c->lte($end); $c->addMonth()) {
+        for ($c = Period::monthOf($from), $end = Period::monthOf($to); $c->lte($end); $c->addMonth()) {
             $out[] = $c->format('Y-m');
         }
         return $out;
@@ -56,7 +63,7 @@ class LedgerSeries
         $out = array_fill_keys(self::months($from, $to), $blank);
 
         $rows = DB::table('expense_calculations')->whereBetween('date', [$from, $to])
-            ->selectRaw("id, DATE_FORMAT(date, '%Y-%m') ym, types, rules, " . self::AMOUNT . ' amt')->get();
+            ->selectRaw('id, ' . self::ym() . ' ym, types, rules, ' . self::AMOUNT . ' amt')->get();
         foreach ($rows as $r) {
             $m = &$out[$r->ym];
             $a = (float) $r->amt;
@@ -92,7 +99,7 @@ class LedgerSeries
         $oneOff = array_flip(self::oneOffIds());
 
         $rows = DB::table('expense_calculations')->whereBetween('date', [$from, $to])
-            ->selectRaw("id, category_id, DATE_FORMAT(date, '%Y-%m') ym, " . self::AMOUNT . ' amt')->get();
+            ->selectRaw('id, category_id, ' . self::ym() . ' ym, ' . self::AMOUNT . ' amt')->get();
         $recorded = array_fill_keys($rows->pluck('ym')->unique()->all(), true);
 
         $out = [];
@@ -161,7 +168,7 @@ class LedgerSeries
         }
         $rows = DB::table('expense_calculations')->where('types', 'EXPENSE')->whereIn('rules', ['NEEDS', 'WANTS'])
             ->where('date', '<=', self::cutoff())
-            ->selectRaw("id, category_id cat, DATE_FORMAT(date, '%Y-%m') ym, " . self::AMOUNT . ' amount')
+            ->selectRaw('id, category_id cat, ' . self::ym() . ' ym, ' . self::AMOUNT . ' amount')
             ->get()->map(fn($r) => (array) $r)->all();
         $ids = array_flip(self::detectOneOffs($rows));
 
@@ -235,7 +242,8 @@ class LedgerSeries
         static $cal;
         $cal ??= IntlCalendar::createInstance('UTC', '@calendar=islamic-umalqura');
         $f = ['ramadan_days' => 0, 'eid_fitr' => false, 'eid_adha' => false];
-        for ($d = Carbon::parse("$ym-01", 'UTC'), $end = $d->copy()->endOfMonth(); $d->lte($end); $d->addDay()) {
+        [$a, $b] = Period::monthRange((int) substr($ym, 0, 4), (int) substr($ym, 5, 2));
+        for ($d = Carbon::parse($a->toDateString(), 'UTC'), $end = Carbon::parse($b->toDateString(), 'UTC'); $d->lte($end); $d->addDay()) {
             $cal->setTime($d->getTimestamp() * 1000);
             $hm = $cal->get(IntlCalendar::FIELD_MONTH); // 0 = Muharram
             $hd = $cal->get(IntlCalendar::FIELD_DAY_OF_MONTH);

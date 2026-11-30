@@ -40,7 +40,7 @@ class ExpenseCalculation extends Model
 
     public function scopeFilterByMonthYear($query, $month, $year)
     {
-        return $query->whereMonth('date', $month)->whereYear('date', $year);
+        return \App\Support\Period::whereMonth($query, (int) $year, (int) $month);
     }
 
     /**

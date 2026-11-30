@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Category;
+use App\Support\Period;
 use App\Models\ExpenseCalculation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,7 @@ class BudgetService
         try {
             $spent = ExpenseCalculation::query()
                 ->where('types', 'EXPENSE')
-                ->whereBetween('date', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()])
+                ->whereBetween('date', array_map(fn($d) => $d->toDateString(), Period::currentMonth()))
                 ->groupBy('category_id')
                 ->selectRaw('category_id, SUM(amount) as total')
                 ->pluck('total', 'category_id');

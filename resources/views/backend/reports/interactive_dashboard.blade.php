@@ -122,16 +122,28 @@
         const endDateInput = document.getElementById('endDateInput');
         const refreshBtn = document.getElementById('refreshBtn');
 
-        // Default: the current calendar month
+        // Label month (year, 1-12) a date belongs to under the app-wide month mode (window.PCM_PERIOD).
+        const P = window.PCM_PERIOD || {};
+        const pad = (n) => String(n).padStart(2, '0');
+        const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        function labelMonthOf(d) {
+            const shift = P.mode === 'official' && d.getDate() >= (P.startDay || 26) ? 1 : 0;
+            const f = new Date(d.getFullYear(), d.getMonth() + shift, 1);
+            return { y: f.getFullYear(), m: f.getMonth() + 1 };
+        }
+        function monthRangeOf(y, m) {
+            return P.mode === 'official'
+                ? [new Date(y, m - 2, P.startDay || 26), new Date(y, m - 1, (P.startDay || 26) - 1)]
+                : [new Date(y, m - 1, 1), new Date(y, m, 0)];
+        }
+
+        // Default: the current month (calendar or official, per the month mode)
         (function setDefaultRange() {
-            const pad = (n) => String(n).padStart(2, '0');
-            const now = new Date();
-            const firstOfMonth = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
-            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-            const lastOfMonth = `${lastDay.getFullYear()}-${pad(lastDay.getMonth() + 1)}-${pad(lastDay.getDate())}`;
+            const lm = labelMonthOf(new Date());
+            const [from, to] = monthRangeOf(lm.y, lm.m);
             // Only when the page was opened without a range in the URL.
-            if (!startDateInput.value) startDateInput.value = firstOfMonth;
-            if (!endDateInput.value) endDateInput.value = lastOfMonth;
+            if (!startDateInput.value) startDateInput.value = ymd(from);
+            if (!endDateInput.value) endDateInput.value = ymd(to);
         })();
 
         let trendChart = null;
@@ -339,8 +351,9 @@
             // The export endpoint takes year(+optional month), not a range — derive them
             // from the end of the selected range so it still reflects the visible period.
             const btn = document.getElementById('exportExcelBtn');
-            const end = endDateInput.value ? new Date(endDateInput.value) : new Date();
-            const url = `{{ route('interactive.dashboard.export_excel') }}?year=${end.getFullYear()}&month=${end.getMonth() + 1}`;
+            const ep = endDateInput.value ? endDateInput.value.split('-').map(Number) : null;
+            const lm = labelMonthOf(ep ? new Date(ep[0], ep[1] - 1, ep[2]) : new Date());
+            const url = `{{ route('interactive.dashboard.export_excel') }}?year=${lm.y}&month=${lm.m}`;
             btn.href = url;
         }
 

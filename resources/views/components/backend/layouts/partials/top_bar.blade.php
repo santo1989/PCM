@@ -51,6 +51,28 @@
             </div>
         @endcan
 
+        {{-- App-wide month definition: every report, filter and modal follows it --}}
+        @php $periodOfficial = \App\Support\Period::isOfficial(); @endphp
+        <div class="dropdown">
+            <button class="btn btn-sm {{ $periodOfficial ? 'btn-warning' : 'btn-outline-secondary' }} me-1" type="button"
+                data-bs-toggle="dropdown" aria-expanded="false" title="Month calculation method">
+                <i class="bi bi-calendar-range"></i>
+                <span class="d-none d-md-inline">{{ $periodOfficial ? 'Official 26–25' : 'Regular month' }}</span>
+            </button>
+            <form method="POST" action="{{ route('period-mode.update') }}" class="dropdown-menu dropdown-menu-end p-1">
+                @csrf
+                <div class="px-2 py-1 small text-muted">Month calculation</div>
+                <button type="submit" name="mode" value="official" class="dropdown-item {{ $periodOfficial ? 'active' : '' }}">
+                    <i class="bi bi-briefcase me-2"></i>Official date
+                    <div class="small {{ $periodOfficial ? '' : 'text-muted' }}">26th to 25th (26 Oct – 25 Nov = Nov)</div>
+                </button>
+                <button type="submit" name="mode" value="calendar" class="dropdown-item {{ $periodOfficial ? '' : 'active' }}">
+                    <i class="bi bi-calendar3 me-2"></i>Regular date
+                    <div class="small {{ $periodOfficial ? 'text-muted' : '' }}">1st to end of month</div>
+                </button>
+            </form>
+        </div>
+
         <button type="button" class="app-icon-btn" id="themeToggle" aria-label="Toggle dark mode" title="Toggle dark mode">
             <i class="bi bi-moon-stars"></i>
         </button>

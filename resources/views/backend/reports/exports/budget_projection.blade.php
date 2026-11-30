@@ -8,7 +8,7 @@
 <table style="border-collapse:collapse;font-family:Calibri, Arial, sans-serif;">
     <thead>
         @include('backend.reports.exports.partials._title_band', [
-            'title' => 'Budget Projection — ' . now()->format('F Y'),
+            'title' => 'Budget Projection — ' . \App\Support\Period::monthOf(now())->format('F Y'),
             'subtitle' => 'Generated on ' . now()->format('d M Y, h:i A'),
             'colspan' => 4,
         ])
