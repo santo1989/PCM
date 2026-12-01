@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\StockAnalysis;
 use App\Services\StockPortfolio;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -53,30 +54,52 @@ class MobileStockController extends Controller
         return $this->json(['message' => 'Signed out.']);
     }
 
+    /** One query: row counts + newest edit of every stock table, and the newest price date among shares still held. */
+    private function stamp(): object
+    {
+        $t = fn($m) => (new $m)->getTable();
+        $sub = fn($m) => "(SELECT CONCAT(COUNT(*), '|', IFNULL(MAX(updated_at), '')) FROM `{$t($m)}`)";
+        $held = "(SELECT symbol FROM `{$t(StockTrade::class)}` GROUP BY symbol HAVING SUM(CASE WHEN side = 'Buy' THEN qty ELSE -qty END) > 0)";
+
+        return DB::selectOne('SELECT ' . $sub(StockTrade::class) . ' a, ' . $sub(StockSymbol::class) . ' b, ' . $sub(StockCash::class) . ' c, ' . $sub(StockDividend::class) . ' d, '
+            . "(SELECT MAX(price_date) FROM `{$t(StockSymbol::class)}` WHERE symbol IN $held) pd");
+    }
+
     public function status()
     {
-        $parts = [];
-        foreach ([StockTrade::class, StockSymbol::class, StockCash::class, StockDividend::class] as $model) {
-            $row = $model::query()->toBase()->selectRaw('COUNT(*) c, MAX(updated_at) m')->first();
-            $parts[] = $row->c . '|' . $row->m;
-        }
+        $r = $this->stamp();
 
-        return $this->json(['server_time' => now()->toIso8601String(), 'price_date' => $this->priceDate(array_column(StockPortfolio::load()['holdings'], 'symbol')),
-            'signature' => md5(implode(',', $parts))]);
+        return $this->json(['server_time' => now()->toIso8601String(), 'price_date' => $r->pd ? substr((string) $r->pd, 0, 10) : null,
+            'signature' => md5("$r->a,$r->b,$r->c,$r->d")]);
     }
 
     public function portfolio(Request $request)
     {
         $target = (float) $request->query('target', 3) / 100;
-        $p = StockPortfolio::load(null, in_array($target, StockPortfolio::LOT_TARGETS) ? $target : 0.03);
-        $p['advice'] = StockPortfolio::advice($p)['template'];
-        $p['symbols'] = StockSymbol::orderBy('symbol')->get(['symbol', 'company', 'category', 'price', 'prev_close', 'price_date']);
-        $p['cash'] = StockCash::orderByDesc('date')->orderByDesc('id')->get(['id', 'date', 'type', 'particulars', 'cash_in', 'cash_out']);
-        $p['dividends'] = StockDividend::orderByDesc('record_date')->get(['id', 'symbol', 'record_date', 'percent', 'qty', 'gross', 'tax', 'net', 'status', 'received_date']);
-        $p['price_date'] = $this->priceDate(array_column($p['holdings'], 'symbol'));
-        $p['lot_targets'] = StockPortfolio::LOT_TARGETS;
+        $target = in_array($target, StockPortfolio::LOT_TARGETS) ? $target : 0.03;
+        // Everything the payload depends on: the saved data, the day (sell dates) and the target.
+        $r = $this->stamp();
+        $etag = '"' . md5("$r->a,$r->b,$r->c,$r->d|" . now()->toDateString() . "|$target") . '"';
+        $headers = ['ETag' => $etag, 'Cache-Control' => 'no-store'];
+        if (in_array($etag, array_map('trim', explode(',', (string) $request->header('If-None-Match'))), true)) {
+            return response('', 304, $headers);
+        }
 
-        return $this->json($p);
+        $key = 'mobile_portfolio_' . $target; // one entry per target, replaced when the data changes
+        $hit = Cache::get($key);
+        if (!is_array($hit) || $hit[0] !== $etag) {
+            $p = StockPortfolio::load(null, $target);
+            $p['advice'] = StockPortfolio::advice($p)['template'];
+            $p['symbols'] = StockSymbol::orderBy('symbol')->get(['symbol', 'company', 'category', 'price', 'prev_close', 'price_date']);
+            $p['cash'] = StockCash::orderByDesc('date')->orderByDesc('id')->get(['id', 'date', 'type', 'particulars', 'cash_in', 'cash_out']);
+            $p['dividends'] = StockDividend::orderByDesc('record_date')->get(['id', 'symbol', 'record_date', 'percent', 'qty', 'gross', 'tax', 'net', 'status', 'received_date']);
+            $p['price_date'] = $r->pd ? substr((string) $r->pd, 0, 10) : null;
+            $p['lot_targets'] = StockPortfolio::LOT_TARGETS;
+            $hit = [$etag, response()->json($p)->getContent()];
+            Cache::put($key, $hit, 86400);
+        }
+
+        return response($hit[1], 200, $headers + ['Content-Type' => 'application/json']);
     }
 
     public function analysis(Request $request)
@@ -122,13 +145,6 @@ class MobileStockController extends Controller
     private function holding(?array $h): ?array
     {
         return $h ? ['qty' => $h['qty'], 'avg_cost' => $h['avg_cost']] : null;
-    }
-
-    private function priceDate(array $symbols): ?string
-    {
-        $date = DB::table('stock_symbols')->whereIn('symbol', $symbols)->max('price_date');
-
-        return $date ? substr((string) $date, 0, 10) : null;
     }
 
     private function json(array $data, int $status = 200)

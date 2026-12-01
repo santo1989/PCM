@@ -146,6 +146,40 @@ class MobileApiTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_portfolio_answers_304_until_data_changes_and_status_follows_a_trade()
+    {
+        $this->seedShare();
+        $token = $this->token($this->admin());
+        $first = $this->withToken($token)->getJson('/api/mobile/portfolio')->assertOk();
+        $etag = $first->headers->get('ETag');
+        $this->assertNotEmpty($etag);
+
+        $this->withToken($token)->withHeaders(['If-None-Match' => $etag])->getJson('/api/mobile/portfolio')->assertStatus(304)->assertHeader('ETag', $etag);
+        $this->withToken($token)->getJson('/api/mobile/portfolio?target=5')->assertOk(); // another target is another payload
+        $this->withToken($token)->withHeaders(['If-None-Match' => $etag])->getJson('/api/mobile/portfolio?target=5')->assertOk();
+
+        $sig = $this->withToken($token)->getJson('/api/mobile/status')->assertOk()->json('signature');
+        $this->assertSame($sig, $this->withToken($token)->getJson('/api/mobile/status')->json('signature'));
+        StockTrade::create(['date' => '2026-01-05', 'side' => 'Buy', 'symbol' => 'AAA', 'market' => 'Public', 'qty' => 5, 'rate' => 100, 'commission' => 2]);
+
+        $this->assertNotSame($sig, $this->withToken($token)->getJson('/api/mobile/status')->json('signature'));
+        $new = $this->withToken($token)->withHeaders(['If-None-Match' => $etag])->getJson('/api/mobile/portfolio')->assertOk();
+        $this->assertNotSame($etag, $new->headers->get('ETag'));
+        $this->assertSame(15, (int) $new->json('holdings.0.qty'));
+    }
+
+    public function test_status_is_a_single_cheap_query()
+    {
+        $this->seedShare();
+        $token = $this->token($this->admin());
+        $this->withToken($token)->getJson('/api/mobile/status')->assertOk(); // warms the token's last_used_at write
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $res = $this->withToken($token)->getJson('/api/mobile/status')->assertOk();
+        $this->assertCount(3, DB::getQueryLog()); // token, its user, the aggregate
+        $this->assertNull($res->json('price_date')); // seeded price has no price_date
+    }
+
     public function test_login_is_limited_to_five_tries_a_minute()
     {
         for ($i = 0; $i < 5; $i++) {
