@@ -266,7 +266,12 @@
                     showConfirmButton: false,
                     didOpen: function () { Swal.showLoading(); }
                 });
-                runDatabaseBackup().finally(function () { Swal.close(); });
+                runDatabaseBackup().then(function (data) {
+                    if (!data.success) throw new Error();
+                    Swal.close();
+                }).catch(function () {
+                    Swal.fire({ icon: 'error', title: 'Automatic backup failed', text: 'It will be tried again on the next page. If this keeps happening, use Backup now or check the application log.' });
+                });
             })
             .catch(function () { /* fail open */ });
     }

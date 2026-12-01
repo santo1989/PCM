@@ -37,7 +37,7 @@ class DbBackup extends Command
 
         // Password goes through the environment, not the command line.
         $p = new Process([
-            config('backup.mysqldump'), '-h', $c['host'], '-P', (string) $c['port'], '-u', $c['username'],
+            config('backup.mysqldump_path'), '-h', $c['host'], '-P', (string) $c['port'], '-u', $c['username'],
             '--single-transaction', '--routines', '--triggers', '--result-file=' . $file, $c['database'],
         ], null, ['MYSQL_PWD' => (string) $c['password']]);
         $p->setTimeout(600)->run();

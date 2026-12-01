@@ -4,7 +4,6 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\File;
 use Symfony\Component\Process\Process;
-use Symfony\Component\Process\Exception\ProcessFailedException;
 
 class DatabaseBackupService
 {
@@ -64,10 +63,12 @@ class DatabaseBackupService
             'WINDIR' => getenv('WINDIR') ?: (getenv('SystemRoot') ?: 'C:\\Windows'),
         ]);
         $process->setTimeout(300);
-        $process->run();
-
-        if (!$process->isSuccessful()) {
-            throw new ProcessFailedException($process);
+        try {
+            $process->mustRun();
+        } catch (\Throwable $e) {
+            // A half-written dump would pass for today's backup and stop the retry.
+            File::delete($destination);
+            throw $e;
         }
 
         $this->pruneOldBackups();
