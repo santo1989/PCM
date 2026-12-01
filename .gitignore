@@ -21,3 +21,5 @@ yarn-error.log
 # Personal portfolio workbook (real financial data; repo is public)
 /public/*.xlsx
 /storage/app/stocks/
+# Real financial figures (stays off the public repo)
+/tests/fixtures/

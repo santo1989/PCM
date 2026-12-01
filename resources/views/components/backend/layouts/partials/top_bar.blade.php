@@ -51,7 +51,8 @@
             </div>
         @endcan
 
-        {{-- App-wide month definition: every report, filter and modal follows it --}}
+        {{-- App-wide month definition: every report, filter and modal follows it, for every user --}}
+        @can('Admin')
         @php $periodOfficial = \App\Support\Period::isOfficial(); @endphp
         <div class="dropdown">
             <button class="btn btn-sm {{ $periodOfficial ? 'btn-warning' : 'btn-outline-secondary' }} me-1" type="button"
@@ -72,6 +73,7 @@
                 </button>
             </form>
         </div>
+        @endcan
 
         <button type="button" class="app-icon-btn" id="themeToggle" aria-label="Toggle dark mode" title="Toggle dark mode">
             <i class="bi bi-moon-stars"></i>
