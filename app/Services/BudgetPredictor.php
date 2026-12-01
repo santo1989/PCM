@@ -147,7 +147,10 @@ class BudgetPredictor
         return Cache::remember("budget_predictor:$what:" . $month->format('Y-m') . ':' . Period::mode() . ':' . self::signature(), now()->addHour(), $build);
     }
 
-    /** Months from the first data month up to (not including) $month. */
+    /**
+     * Months from the first data month up to (not including) $month. A month that is not over yet
+     * counts as its spend so far plus the share of its own forecast still to come, never as a full month.
+     */
     private function series(array $byYm, Carbon $month): array
     {
         $out = [];
@@ -155,7 +158,13 @@ class BudgetPredictor
             return $out;
         }
         for ($m = $this->first->copy(); $m->lt($month->copy()->startOfMonth()); $m->addMonthNoOverflow()) {
-            $out[] = $byYm[$m->format('Y-m')] ?? 0.0;
+            $actual = $byYm[$m->format('Y-m')] ?? 0.0;
+            [$start, $end] = Period::monthRange($m->year, $m->month);
+            if ($end->isFuture()) {
+                $left = min(1, now()->diffInSeconds($end) / $start->diffInSeconds($end));
+                $actual += $left * max(0, TimeSeries::ensemble($out)['forecast'] - $actual);
+            }
+            $out[] = $actual;
         }
 
         return $out;

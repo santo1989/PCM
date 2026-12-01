@@ -7,15 +7,23 @@ use Tests\TestCase;
 
 class PeriodTest extends TestCase
 {
+    /** In memory only: never the owner's saved setting. */
+    private function mode(string $mode): void
+    {
+        (function () use ($mode) {
+            self::$mode = $mode;
+        })->bindTo(null, Period::class)();
+    }
+
     protected function tearDown(): void
     {
-        Period::setMode(Period::CALENDAR);
+        $this->mode(Period::CALENDAR);
         parent::tearDown();
     }
 
     public function test_official_month_runs_26th_to_25th_labelled_by_end_month()
     {
-        Period::setMode(Period::OFFICIAL);
+        $this->mode(Period::OFFICIAL);
         [$a, $b] = Period::monthRange(2026, 11);
         $this->assertSame('2026-10-26', $a->toDateString());
         $this->assertSame('2026-11-25', $b->toDateString());
@@ -29,7 +37,7 @@ class PeriodTest extends TestCase
 
     public function test_calendar_month_is_unchanged()
     {
-        Period::setMode(Period::CALENDAR);
+        $this->mode(Period::CALENDAR);
         [$a, $b] = Period::monthRange(2026, 2);
         $this->assertSame('2026-02-01', $a->toDateString());
         $this->assertSame('2026-02-28', $b->toDateString());

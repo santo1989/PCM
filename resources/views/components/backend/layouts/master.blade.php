@@ -85,6 +85,7 @@
 
     <x-backend.layouts.partials.bottom_nav />
     <x-backend.layouts.partials.search_palette />
+    <x-backend.layouts.partials.buddy />
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/simple-datatables@9" crossorigin="anonymous"></script>

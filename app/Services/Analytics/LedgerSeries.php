@@ -130,7 +130,7 @@ class LedgerSeries
         $months = self::months($from, $to);
 
         $rows = DB::table('hand_cashes')->where('date', '<=', $to)
-            ->selectRaw("rules account, LEFT(date, 7) ym, types, transfer_pair_id IS NOT NULL is_transfer, SUM(" . self::AMOUNT . ') amt')
+            ->selectRaw('rules account, ' . self::ym() . " ym, types, transfer_pair_id IS NOT NULL is_transfer, SUM(" . self::AMOUNT . ') amt')
             ->groupBy('account', 'ym', 'types', 'is_transfer')->get();
 
         $out = [];

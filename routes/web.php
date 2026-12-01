@@ -48,6 +48,12 @@ Route::middleware('auth')->group(function () {
 
     // Users and roles: admin only (any logged-in user could otherwise make themselves admin).
     Route::middleware('can:Admin')->group(function () {
+        // Planner Buddy chat
+        Route::get('/buddy', [App\Http\Controllers\BuddyController::class, 'index'])->name('buddy.index');
+        Route::post('/buddy', [App\Http\Controllers\BuddyController::class, 'ask'])->middleware('throttle:15,1')->name('buddy.ask');
+        Route::post('/buddy/messages/{message}/rate', [App\Http\Controllers\BuddyController::class, 'rate'])->whereNumber('message')->name('buddy.rate');
+        Route::delete('/buddy', [App\Http\Controllers\BuddyController::class, 'clear'])->name('buddy.clear');
+
         // Budgets (per-month budget, suggestions, budget vs actual)
         Route::get('/budgets', [App\Http\Controllers\BudgetController::class, 'index'])->name('budgets.index');
         Route::post('/budgets', [App\Http\Controllers\BudgetController::class, 'save'])->name('budgets.save');

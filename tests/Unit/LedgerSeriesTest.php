@@ -3,7 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\Analytics\LedgerSeries;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
 class LedgerSeriesTest extends TestCase
 {
