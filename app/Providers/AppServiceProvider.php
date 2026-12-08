@@ -31,6 +31,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot()
     {
         Paginator::useBootstrap();
+        foreach (array_keys(\App\Services\Firestore\Sync::MODELS) as $model) {
+            $model::observe(\App\Observers\SyncObserver::class);
+        }
         // Move heavy DB queries out of Blade by composing data for the dashboard
         View::composer('backend.home', function ($view) {
             // Date range replaces the old Year/Month selectors: the year/month they cover

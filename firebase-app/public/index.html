@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Personal Cost Management: track income, expenses, cash and budgets">
+<meta name="theme-color" content="#4f46e5">
+<title>Personal Cost Management</title>
+<!-- Same pre-paint theme script as the Laravel master layout: no light flash in dark mode, sidebar state remembered -->
+<script>
+(function () {
+    var t = null;
+    try { t = localStorage.getItem('pcm-theme'); } catch (e) {}
+    if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-bs-theme', t);
+    try { if (localStorage.getItem('pcm-sidebar') === 'collapsed') document.documentElement.classList.add('sidebar-collapsed-pending'); } catch (e) {}
+})();
+</script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="images/pwa/icon-192.png">
+<link rel="apple-touch-icon" href="images/pwa/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+<link href="css/app-theme.css" rel="stylesheet">
+<link href="css/app.css" rel="stylesheet">
+</head>
+<body class="app signed-out">
+<script>if (document.documentElement.classList.contains('sidebar-collapsed-pending')) document.body.classList.add('sidebar-collapsed');</script>
+<noscript><div class="alert alert-warning m-3">Personal Cost needs JavaScript. Please turn it on in your browser.</div></noscript>
+<a href="#app-main" id="skipLink" class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary" style="z-index:2000">Skip to content</a>
+<div id="offline" class="bg-warning text-dark text-center small py-1 no-print" hidden>You are offline. Saved pages still open; changes are sent when you are back online.</div>
+
+<header class="app-topbar no-print" id="topbar">
+  <button class="app-icon-btn d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#appSidebar" aria-controls="appSidebar" aria-label="Open menu"><i class="bi bi-list"></i></button>
+  <button class="app-icon-btn d-none d-lg-inline-grid" type="button" id="sidebarCollapseBtn" aria-label="Toggle sidebar"><i class="bi bi-layout-sidebar"></i></button>
+  <a class="app-brand" href="#/dashboard"><span class="app-brand-mark"><i class="bi bi-wallet2"></i></span><span class="d-none d-sm-inline">Personal Cost</span></a>
+  <span class="d-none d-xl-inline small text-muted ms-2" id="greeting"></span>
+  <div class="ms-auto d-flex align-items-center gap-1">
+    <button type="button" class="app-search-trigger d-none d-md-flex me-2" data-bs-toggle="modal" data-bs-target="#searchPalette"><i class="bi bi-search"></i> Search or jump to…<kbd>Ctrl K</kbd></button>
+    <button type="button" class="app-icon-btn d-md-none" data-bs-toggle="modal" data-bs-target="#searchPalette" aria-label="Search"><i class="bi bi-search"></i></button>
+
+    <div class="dropdown d-none d-lg-block">
+      <button class="btn btn-primary btn-sm px-3 me-1" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-plus-lg"></i> New</button>
+      <ul class="dropdown-menu dropdown-menu-end" id="quickAddMenu"></ul>
+    </div>
+
+    <div class="dropdown">
+      <button class="btn btn-sm btn-outline-secondary me-1" type="button" id="periodBtn" data-bs-toggle="dropdown" aria-expanded="false" title="Month calculation method"><i class="bi bi-calendar-range"></i> <span class="d-none d-md-inline" id="periodText"></span></button>
+      <div class="dropdown-menu dropdown-menu-end p-1" id="periodMenu"></div>
+    </div>
+
+    <button type="button" class="app-icon-btn" id="themeToggle" aria-label="Toggle dark mode" title="Toggle dark mode"><i class="bi bi-moon-stars"></i></button>
+
+    <div class="dropdown" id="budgetBell">
+      <button class="app-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Budget alerts"><i class="bi bi-bell"></i><span class="badge rounded-pill bg-danger" id="bellBadge" hidden></span></button>
+      <div class="dropdown-menu dropdown-menu-end p-0" id="bellMenu" style="width: min(340px, 92vw); max-height: 75vh; overflow-y: auto;"></div>
+    </div>
+
+    <div class="dropdown">
+      <button class="app-icon-btn p-0 ms-1" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu"><span class="app-avatar d-grid bg-primary text-white fw-semibold" style="place-items:center" id="avatar" aria-hidden="true">?</span></button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        <li class="px-3 py-2"><div class="fw-semibold" id="accName"></div><div class="small text-muted" id="accEmail"></div></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" href="#/settings"><i class="bi bi-gear me-2"></i>Settings</a></li>
+        <li><a class="dropdown-item" href="#/import"><i class="bi bi-cloud-upload me-2"></i>Import data</a></li>
+        <li><button type="button" class="dropdown-item d-none" id="installAppBtn"><i class="bi bi-phone me-2"></i>Install app</button></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><button type="button" class="dropdown-item text-danger" id="signout"><i class="bi bi-box-arrow-right me-2"></i>Sign out</button></li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<aside class="offcanvas-lg offcanvas-start app-sidebar no-print" tabindex="-1" id="appSidebar" aria-label="Main menu">
+  <div class="offcanvas-header border-bottom d-lg-none">
+    <a class="app-brand" href="#/dashboard"><span class="app-brand-mark"><i class="bi bi-wallet2"></i></span> Personal Cost</a>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#appSidebar" aria-label="Close menu"></button>
+  </div>
+  <div class="offcanvas-body">
+    <nav class="nav flex-column" id="sideNav" aria-label="Main"></nav>
+    <div class="app-sidebar-footer">Signed in as <span class="fw-semibold" id="sideUser"></span></div>
+  </div>
+</aside>
+
+<main id="app-main" class="app-main">
+  <div id="view" tabindex="-1" style="outline:none"></div>
+  <div class="print-footer" id="printFooter"></div>
+</main>
+
+<nav class="app-bottomnav d-lg-none no-print" id="bottomnav" aria-label="Quick navigation"></nav>
+<div class="offcanvas offcanvas-bottom quick-add-sheet d-lg-none" tabindex="-1" id="quickAddSheet" aria-labelledby="quickAddSheetLabel">
+  <div class="offcanvas-header pb-0"><h5 class="offcanvas-title" id="quickAddSheetLabel">Quick add</h5><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+  <div class="offcanvas-body pt-2"><div class="list-group" id="quickAddList"></div></div>
+</div>
+
+<div class="modal fade search-palette" id="searchPalette" tabindex="-1" aria-label="Search" aria-hidden="true">
+  <div class="modal-dialog modal-fullscreen-sm-down"><div class="modal-content">
+    <div class="d-flex align-items-center gap-2 px-3 py-2 border-bottom">
+      <i class="bi bi-search text-muted"></i>
+      <input type="search" class="form-control" id="searchPaletteInput" placeholder="Search entries, pages…" autocomplete="off" aria-label="Search" aria-controls="searchPaletteResults">
+      <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    </div>
+    <div class="search-results py-1" id="searchPaletteResults" role="listbox"><div class="px-3 py-4 text-center small text-muted">Type to search. Use ↑ ↓ and Enter.</div></div>
+    <div class="px-3 py-2 border-top small text-muted" id="searchScope">Entries: only those already loaded this session and this month's latest 200 (saves Firebase reads).</div>
+  </div></div>
+</div>
+
+<div id="toasts" class="toast-container position-fixed start-50 translate-middle-x p-3" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+<script src="js/page-export.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

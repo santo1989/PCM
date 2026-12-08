@@ -55,10 +55,14 @@ class Budgets
                     'user_id' => auth()->id(), 'created_at' => now(), 'updated_at' => now()];
             }
         }
-        DB::transaction(function () use ($month, $rows) {
-            ProjectedExpense::where(fn($q) => Period::whereMonth($q, $month->year, $month->month))->delete();
+        $touched = array_column($rows, 'date');
+        DB::transaction(function () use ($month, $rows, &$touched) {
+            $old = ProjectedExpense::where(fn($q) => Period::whereMonth($q, $month->year, $month->month));
+            $touched = array_merge($touched, (clone $old)->pluck('date')->all());
+            $old->delete();
             ProjectedExpense::insert($rows);
         });
+        \App\Services\Firestore\Sync::enqueueBudgetDates($touched); // bulk writes skip model events
         FinancialAnalyticsService::forgetAll();
         FinancialAnalysisService::forgetAll();
 

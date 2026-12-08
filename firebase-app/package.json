@@ -1,0 +1,15 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node --test tests/"
+    },
+    "devDependencies": {
+        "firebase-tools": "13.35.1"
+    },
+    "overrides": {
+        "universal-analytics": {
+            "uuid": "8.3.2"
+        }
+    }
+}

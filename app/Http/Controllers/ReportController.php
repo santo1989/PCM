@@ -1077,13 +1077,15 @@ class ReportController extends Controller
         }
 
         // Replace (not duplicate) any budget already saved for next month.
-        ProjectedExpense::where(fn($q) => Period::whereMonth($q, $nextMonth->year, $nextMonth->month))
-            ->delete();
+        $oldBudget = ProjectedExpense::where(fn($q) => Period::whereMonth($q, $nextMonth->year, $nextMonth->month));
+        \App\Services\Firestore\Sync::enqueueBudgetDates((clone $oldBudget)->pluck('date')->all()); // bulk writes skip model events
+        $oldBudget->delete();
 
         // Save the new projected budget
         if (!empty($projectedExpensesData)) {
             // Bulk insert skips model events, so stamp the owner here.
             ProjectedExpense::insert(array_map(fn($row) => $row + ['user_id' => auth()->id()], $projectedExpensesData));
+            \App\Services\Firestore\Sync::enqueueBudgetDates(array_column($projectedExpensesData, 'date'));
             \App\Services\FinancialAnalyticsService::forgetAll();
             \App\Services\FinancialAnalysisService::forgetAll();
         }

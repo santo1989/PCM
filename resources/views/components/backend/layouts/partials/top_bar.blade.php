@@ -152,6 +152,13 @@
                         <i class="bi bi-cloud-arrow-down me-2"></i>Backup now
                     </button>
                 </li>
+                @can('Admin')
+                <li>
+                    <button type="button" class="dropdown-item" id="syncNowBtn">
+                        <i class="bi bi-arrow-repeat me-2"></i>Sync now
+                    </button>
+                </li>
+                @endcan
                 <li>
                     <button type="button" class="dropdown-item d-none" id="installAppBtn">
                         <i class="bi bi-phone me-2"></i>Install app

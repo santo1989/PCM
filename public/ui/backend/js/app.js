@@ -252,6 +252,34 @@
         });
     }
 
+    // ---------- Firestore sync: heartbeat every 30 s while a page is open and online; "Sync now" in the account menu ----------
+    function firestoreSync(now) {
+        var url = PCM.routes.firestoreSync;
+        if (!url || firestoreSync.busy) return Promise.resolve(null);
+        firestoreSync.busy = true;
+        return fetch(url + (now ? '?now=1' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (d) { if (d && d.skipped) firestoreSync.off = true; return d; })
+            .catch(function () { return null; }) // quiet: offline or server down
+            .then(function (d) { firestoreSync.busy = false; return d; });
+    }
+    if (PCM.routes.firestoreSync) {
+        setInterval(function () {
+            if (!firestoreSync.off && !document.hidden && navigator.onLine !== false) firestoreSync(false);
+        }, 30000);
+        var syncBtn = document.getElementById('syncNowBtn');
+        if (syncBtn) {
+            syncBtn.addEventListener('click', function () {
+                firestoreSync(true).then(function (d) {
+                    if (!window.Swal) return;
+                    var text = !d ? 'Could not reach the server.' : d.skipped ? d.skipped : d.error ? d.error
+                        : 'Pulled ' + ((d.pulled && d.pulled.applied) || 0) + ', pushed ' + ((d.pushed && d.pushed.pushed) || 0) + (d.pending ? ', ' + d.pending + ' still waiting' : '') + '.';
+                    Swal.fire({ icon: d && d.ok ? 'success' : 'info', title: d && d.ok ? 'Synced' : 'Sync', text: text, timer: d && d.ok ? 2500 : undefined });
+                });
+            });
+        }
+    }
+
     // Only blocks the UI when a backup is actually still needed today; fails open if the DB is unreachable.
     if (PCM.routes.backupStatus && window.Swal) {
         fetch(PCM.routes.backupStatus, { headers: { 'Accept': 'application/json' } })

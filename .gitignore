@@ -23,3 +23,8 @@ yarn-error.log
 /storage/app/stocks/
 # Real financial figures (stays off the public repo)
 /tests/fixtures/
+# Full data export for Firebase import (real financial data; repo is public)
+/storage/app/firestore-export/
+
+# Firestore sync: cached sign-in token
+/storage/app/firestore-sync/

@@ -1,0 +1,15 @@
+/* Firebase-only bits. Everything visual comes from app-theme.css (identical to the Laravel app's file). */
+/* Signed out: only the sign-in card, none of the shell */
+body.signed-out { padding: 0; }
+body.signed-out .app-topbar, body.signed-out .app-sidebar, body.signed-out .app-bottomnav, body.signed-out .quick-add-sheet, body.signed-out .print-footer { display: none !important; }
+body.signed-out .app-main { margin-left: 0; }
+.login-card { max-width: 380px; margin: 8vh auto 0; }
+.num { font-variant-numeric: tabular-nums; }
+.stat { font-size: 1.35rem; font-weight: 600; }
+.toast-container { z-index: 1100; top: 0; bottom: auto; }
+.app-avatar { font-size: .9rem; }
+.app-topbar .dropdown-menu { z-index: 1050; }
+.app-sidebar .app-nav-link { cursor: pointer; }
+.chart-box { position: relative; height: 280px; }
+/* simple-datatables inside the themed cards */
+.datatable-wrapper .datatable-input, .datatable-wrapper .datatable-selector { background: var(--app-surface); color: var(--app-text); border-color: var(--app-border); }

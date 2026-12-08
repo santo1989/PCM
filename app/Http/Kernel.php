@@ -43,6 +43,7 @@ class Kernel extends HttpKernel
             \App\Http\Middleware\RunDueRecurringTransactions::class,
             \App\Http\Middleware\CheckLicense::class,
             \App\Http\Middleware\SecurityHeaders::class,
+            \App\Http\Middleware\PushFirestoreOutbox::class,
         ],
 
         'api' => [

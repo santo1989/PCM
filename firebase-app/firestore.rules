@@ -1,0 +1,150 @@
+rules_version = '2';
+
+// Each signed-in person reaches only their own users/{uid} tree. Shapes are checked here as well as in the app.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function day(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function text(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+    function money(v) { return (v is int || v is float) && v >= 0 && v < 100000000000; }
+    function account(v) { return v is string && v.matches('^[A-Z_]{2,30}$'); }
+    function txn(v, max) { return v == null || (v is string && v.size() <= max); }
+    function dayn(v) { return v == null || day(v); }
+    function posn(v) { return v == null || (v is number && v > 0 && v < 100000000000); }
+    function posn0(v) { return v == null || (v is number && v >= 0 && v < 100000); }
+    function only(keys) { return request.resource.data.keys().hasOnly(keys); }
+
+    match /users/{uid} {
+      match /entries/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid)
+          && only(['date', 'name', 'categoryId', 'type', 'rule', 'amount', 'account', 'cashType', 'client'])
+          && day(request.resource.data.date) && text(request.resource.data.name, 191) && money(request.resource.data.amount)
+          && request.resource.data.type in ['INCOME', 'EXPENSE'] && text(request.resource.data.categoryId, 40)
+          && (request.resource.data.account == null || account(request.resource.data.account))
+          && request.resource.data.cashType in [null, 'SAVE', 'WIDROWS'];
+      }
+      match /transfers/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['date', 'name', 'from', 'to', 'amount'])
+          && day(request.resource.data.date) && text(request.resource.data.name, 191) && money(request.resource.data.amount)
+          && account(request.resource.data.from) && account(request.resource.data.to) && request.resource.data.from != request.resource.data.to;
+      }
+      match /cash/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['date', 'name', 'account', 'type', 'amount'])
+          && day(request.resource.data.date) && text(request.resource.data.name, 191) && money(request.resource.data.amount)
+          && account(request.resource.data.account) && request.resource.data.type in ['SAVE', 'WIDROWS'];
+      }
+      match /categories/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['name', 'type', 'rule', 'monthlyBudget'])
+          && text(request.resource.data.name, 191) && request.resource.data.type in ['INCOME', 'EXPENSE']
+          && (request.resource.data.monthlyBudget == null || money(request.resource.data.monthlyBudget));
+      }
+      match /budgets/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['date', 'lines']) && day(request.resource.data.date) && request.resource.data.lines is map;
+      }
+      // Summaries are written with increments next to each row; shape only.
+      match /months/{ym} {
+        allow read: if owner(uid);
+        allow write: if owner(uid) && ym.matches('^[0-9]{4}-[0-9]{2}$') && request.resource.data.keys().hasOnly(['e', 'i', 'a']);
+      }
+      match /settings/{id} {
+        allow read, write: if owner(uid) && id == 'main';
+      }
+      // ---- Phase 2: stocks, ventures, recurring, Planner Buddy. Same style: owner only, field whitelist, types. ----
+      match /stockSymbols/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['symbol', 'company', 'category', 'price', 'prevClose', 'priceDate'])
+          && text(request.resource.data.symbol, 32) && request.resource.data.symbol == id
+          && request.resource.data.category in ['A', 'B', 'G', 'N', 'Z'] && txn(request.resource.data.company, 191)
+          && posn(request.resource.data.price) && posn(request.resource.data.prevClose) && dayn(request.resource.data.priceDate);
+      }
+      match /stockTrades/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['date', 'side', 'symbol', 'market', 'qty', 'rate', 'commission', 'note', 'lotId'])
+          && day(request.resource.data.date) && request.resource.data.side in ['Buy', 'Sell'] && text(request.resource.data.symbol, 32)
+          && request.resource.data.market in ['Public', 'Spot'] && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty < 1000000000
+          && request.resource.data.rate is number && request.resource.data.rate > 0 && request.resource.data.rate < 100000000000
+          && money(request.resource.data.commission) && txn(request.resource.data.note, 191)
+          && (request.resource.data.lotId == null || text(request.resource.data.lotId, 40));
+      }
+      match /stockCash/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['date', 'type', 'particulars', 'cashIn', 'cashOut'])
+          && day(request.resource.data.date) && request.resource.data.type in ['Deposit', 'Withdraw', 'Fee', 'Dividend', 'Other']
+          && txn(request.resource.data.particulars, 191) && money(request.resource.data.cashIn) && money(request.resource.data.cashOut);
+      }
+      match /stockDividends/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['symbol', 'boAccount', 'recordDate', 'percent', 'qty', 'gross', 'tax', 'net', 'receivedDate', 'status'])
+          && text(request.resource.data.symbol, 32) && txn(request.resource.data.boAccount, 191) && dayn(request.resource.data.recordDate)
+          && posn0(request.resource.data.percent) && (request.resource.data.qty == null || (request.resource.data.qty is int && request.resource.data.qty >= 0))
+          && money(request.resource.data.gross) && money(request.resource.data.tax) && request.resource.data.net is number && dayn(request.resource.data.receivedDate)
+          && request.resource.data.status in ['Received', 'Receivable'];
+      }
+      match /ventureInvoices/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['venture', 'type', 'number', 'client', 'billTo', 'date', 'dueDate', 'items', 'total', 'notes', 'scheduleId', 'payments'])
+          && request.resource.data.venture in ['freelance', 'augusta'] && request.resource.data.type in ['Invoice', 'Bill', 'Cash memo']
+          && text(request.resource.data.number, 32) && text(request.resource.data.client, 120) && txn(request.resource.data.billTo, 1000)
+          && day(request.resource.data.date) && dayn(request.resource.data.dueDate)
+          && request.resource.data.items is list && request.resource.data.items.size() <= 200 && money(request.resource.data.total)
+          && txn(request.resource.data.notes, 2000) && (request.resource.data.scheduleId == null || text(request.resource.data.scheduleId, 40))
+          && request.resource.data.payments is list && request.resource.data.payments.size() <= 500;
+      }
+      match /ventureSchedules/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['venture', 'client', 'billTo', 'title', 'items', 'everyMonths', 'nextDue', 'remindDays', 'isActive'])
+          && request.resource.data.venture in ['freelance', 'augusta'] && text(request.resource.data.client, 120) && txn(request.resource.data.billTo, 1000)
+          && text(request.resource.data.title, 191) && request.resource.data.items is list && request.resource.data.items.size() <= 200
+          && request.resource.data.everyMonths is int && request.resource.data.everyMonths >= 1 && request.resource.data.everyMonths <= 60
+          && day(request.resource.data.nextDue) && request.resource.data.remindDays is int && request.resource.data.remindDays >= 0 && request.resource.data.remindDays <= 120
+          && request.resource.data.isActive is bool;
+      }
+      match /recurring/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['kind', 'name', 'categoryId', 'fromAccount', 'toAccount', 'amount', 'dayOfMonth', 'startDate', 'endDate', 'nextRunOn', 'lastRunOn', 'isActive'])
+          && request.resource.data.kind in ['income', 'transfer'] && text(request.resource.data.name, 191)
+          && (request.resource.data.categoryId == null || text(request.resource.data.categoryId, 40))
+          && (request.resource.data.fromAccount == null || account(request.resource.data.fromAccount)) && (request.resource.data.toAccount == null || account(request.resource.data.toAccount))
+          && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount < 100000000000
+          && request.resource.data.dayOfMonth is int && request.resource.data.dayOfMonth >= 1 && request.resource.data.dayOfMonth <= 31
+          && day(request.resource.data.startDate) && dayn(request.resource.data.endDate) && dayn(request.resource.data.nextRunOn) && dayn(request.resource.data.lastRunOn)
+          && request.resource.data.isActive is bool;
+      }
+      match /buddyMemories/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['kind', 'term', 'value']) && request.resource.data.kind in ['fact', 'alias']
+          && txn(request.resource.data.term, 191) && text(request.resource.data.value, 500);
+      }
+      match /buddyMessages/{id} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['role', 'content', 'meta', 'rating', 'at']) && request.resource.data.role in ['user', 'buddy']
+          && text(request.resource.data.content, 20000) && (request.resource.data.meta == null || request.resource.data.meta is map)
+          && request.resource.data.rating in [null, 1, -1] && text(request.resource.data.at, 40);
+      }
+      // Private settings next to settings/main: the owner's own AI key and the printed letterheads.
+      match /settings/secrets {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['geminiKey']) && text(request.resource.data.geminiKey, 200);
+      }
+      match /settings/profiles {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && only(['freelance', 'augusta']) && request.resource.data.keys().size() <= 2;
+      }
+      // Change notes for the PC sync (SYNC.md). The web writes 'web' notes; the PC only deletes the ones it applied.
+      match /changes/{id} {
+        allow read, delete: if owner(uid);
+        allow create: if owner(uid) && only(['c', 'd', 'op', 'at', 'by'])
+          && request.resource.data.c in ['entries', 'transfers', 'cash', 'categories', 'budgets', 'stockSymbols', 'stockTrades', 'stockCash', 'stockDividends', 'ventureInvoices', 'ventureSchedules', 'recurring', 'buddyMemories']
+          && text(request.resource.data.d, 200) && request.resource.data.op in ['set', 'delete']
+          && request.resource.data.by in ['web', 'pc']
+          && (request.resource.data.by != 'web' || request.resource.data.at == request.time);
+      }
+      // Anything not listed is refused.
+    }
+  }
+}

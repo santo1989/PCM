@@ -97,6 +97,7 @@
                 backupRun: @json(route('backup.run')),
                 backupStatus: @json(route('backup.status')),
                 search: @json(route('search')),
+                firestoreSync: @json(auth()->check() && auth()->user()->can('Admin') ? route('firestore.sync') : null),
             },
             serviceWorker: @json(asset('sw.js')),
         };

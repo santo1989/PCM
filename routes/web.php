@@ -22,6 +22,7 @@ Route::get('/', function () {
 });
 
 Route::middleware('auth')->group(function () {
+    Route::post('/firestore/sync', App\Http\Controllers\FirestoreSyncController::class)->middleware('can:Admin')->name('firestore.sync');
     Route::post('/period-mode', App\Http\Controllers\PeriodModeController::class)->middleware('can:Admin')->name('period-mode.update');
 
     // Moved inside auth: these served financial data to anyone without logging in.

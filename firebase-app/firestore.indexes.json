@@ -1,0 +1,8 @@
+{
+    "indexes": [
+        { "collectionGroup": "entries", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "categoryId", "order": "ASCENDING" }, { "fieldPath": "date", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }] },
+        { "collectionGroup": "entries", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "account", "order": "ASCENDING" }, { "fieldPath": "date", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }] },
+        { "collectionGroup": "cash", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "account", "order": "ASCENDING" }, { "fieldPath": "date", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }] }
+    ],
+    "fieldOverrides": []
+}
