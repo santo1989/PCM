@@ -50,20 +50,78 @@ class IncomeTaxCalculatorTest extends TestCase
         $this->assertSame(['2025-07-01', '2026-06-30'], Calculator::incomeYear('2026-2027'));
     }
 
-    public function test_review_flags_undeclared_income_and_wealth_gap_and_suggests_investment()
+    private function ledger(array $over = []): array
     {
-        $c = Calculator::compute(["salary" => ["basic" => 1500000], "assets" => ["bank" => 100]], $this->rules);
-        $ledger = ["to" => "2026-06-30", "salary_received" => 1500000, "other_income" => ["FREELANCING INCOME" => ["head" => "business", "amount" => 5000]],
-            "lifestyle" => [1 => 0], "dps_deposits" => 0];
-        $r = \App\Services\IncomeTax\Review::run($c, ["salary" => ["basic" => 1500000]], $this->rules + ["verified" => true], $ledger, null, "2026-12-18");
+        $months = [];
+        foreach (["2025-07","2025-08","2025-09","2025-10","2025-11","2025-12","2026-01","2026-02","2026-03","2026-04","2026-05","2026-06"] as $m) $months[$m] = ["salary" => 125000, "bonus" => 0];
+        return $over + ["from" => "2025-07-01", "to" => "2026-06-30", "salary_received" => 1500000, "months" => $months,
+            "income" => ["business" => 5000, "interest" => 0, "share_gain" => 0, "gift" => 0], "dividend_gross" => 0, "dividend_tax" => 0,
+            "lifestyle" => [1 => 0], "wealth" => ["bank" => 100, "liabilities" => 0], "deposits" => [], "dps_deposits" => 0, "shares_bought" => 0, "zakat" => 1000];
+    }
+
+    public function test_review_flags_late_filing_undeclared_income_and_wealth_gap_and_suggests_investment()
+    {
+        $data = ["salary" => ["basic" => 1500000], "other_income" => [], "assets" => ["bank" => 100]];
+        $c = Calculator::compute($data, $this->rules);
+        $r = \App\Services\IncomeTax\Review::run($c, $data, $this->rules + ["verified" => true], $this->ledger(), null, "2026-12-18", ["other_income" => [], "salary" => 1]);
         $text = implode(" | ", array_column($r["checks"], 1));
-        $this->assertStringContainsString("deadline (2026-11-30) has passed", $text);
-        $this->assertStringContainsString("FREELANCING INCOME", $text);
+        $this->assertStringContainsString("due date (2026-11-30) has passed", $text);
+        $this->assertStringContainsString("freelance/IT income", $text);
         $this->assertStringContainsString("does not reconcile", $text);
         $this->assertStringContainsString("matches the salary", $text);
         // max rebate min(3% of 1,000,000, cap) = 30,000 needs 200,000 invested at 15%.
         $this->assertStringContainsString("Investing another 200,000", $r["tips"][0]);
-        $this->assertStringContainsString("cut tax by about 30,000", $r["tips"][0]);
+        $this->assertStringContainsString("cuts tax by about 30,000", $r["tips"][0]);
+        $all = implode(" | ", $r["tips"]);
+        $this->assertStringContainsString("Sixth Schedule Part 1 para 21", $all);
+        $this->assertStringContainsString("Zakat Fund", $all);
+
+        $filed = \App\Services\IncomeTax\Review::run($c, $data + ["filed_on" => "2026-11-20"], $this->rules, $this->ledger(), null, "2026-12-18");
+        $this->assertStringContainsString("filed on 2026-11-20, before the due date", implode(" | ", array_column($filed["checks"], 1)));
+    }
+
+    public function test_late_filing_loses_rebate_and_exemptions_and_adds_two_percent_a_month()
+    {
+        $this->assertSame(0, Calculator::monthsLate("2026-11-30", "2026-11-30"));
+        $this->assertSame(1, Calculator::monthsLate("2026-11-30", "2026-12-18"));
+        $this->assertSame(2, Calculator::monthsLate("2026-11-30", "2027-01-04"));
+        $this->assertSame(24, Calculator::monthsLate("2026-11-30", "2030-01-01"));
+
+        // Salary 1,500,000 (taxable 1,000,000), ITES-exempt 100,000, investment rebate 7,500 on time.
+        $d = ["salary" => ["basic" => 1500000], "exempt" => ["ites" => 100000], "investments" => [["kind" => "other", "amount" => 50000]], "tax_deducted" => 20000];
+        $ontime = Calculator::compute($d, $this->rules);
+        $this->assertEquals(78750 - 7500, $ontime["tax_payable"]);
+        $late = Calculator::compute($d, $this->rules, 2);
+        // Late: 1,100,000 taxable (ITES exemption lost, salary exemption kept), no rebate: 300,000@10% + 400,000@15% + 25,000@20% = 95,000.
+        $this->assertEquals(95000, $late["late"]["tax"]);
+        $this->assertEquals(round((95000 - 20000) * 2 * 0.02), $late["late"]["interest"]);
+        $this->assertEquals(95000 + 3000, $late["tax_payable"]);
+    }
+
+    public function test_received_salary_final_tax_share_gain_cap_and_minimum_tax_by_area()
+    {
+        // Records stand in for the certificate only until a certificate line is entered.
+        $this->assertEquals(600000, Calculator::compute(["salary" => ["received" => 600000]], $this->rules)["gross_salary"]);
+        $this->assertEquals(500000, Calculator::compute(["salary" => ["received" => 600000, "basic" => 500000]], $this->rules)["gross_salary"]);
+
+        // Final-tax income is outside the slabs: its TDS is its tax, so the balance does not move.
+        $r = Calculator::compute(["salary" => ["basic" => 300000], "final_income" => 50000, "final_tax" => 5000], $this->rules);
+        $this->assertEquals(0, $r["balance"]);
+        $this->assertEquals(5000, $r["tax_payable"]);
+
+        // Listed-share gain above 50 lakh becomes a taxable capital gain.
+        $g = Calculator::compute(["exempt" => ["share_gain" => 5200000]], $this->rules);
+        $this->assertEquals(200000, $g["heads"]["capital_gain"]);
+        $this->assertEquals(5000000, $g["exempt"]["share_gain"]);
+
+        $area = $this->rules + ["minimum_tax_by_area" => ["dhaka_ctg" => 5000, "other_city" => 4000, "other" => 3000]];
+        $this->assertEquals(3000, Calculator::minimumTax(["location" => "other"], $area));
+        $this->assertEquals(1000, Calculator::minimumTax(["new_taxpayer" => true], $this->rules + ["minimum_tax_new" => 1000]));
+        // Disabled child adds to the tax-free limit.
+        $this->assertEquals(425000, Calculator::compute(["disabled_children" => 1], $this->rules + ["disabled_child_extra" => 50000])["threshold"]);
+
+        $this->assertSame("2026-2027", Calculator::assessmentYearOf("2025-2026"));
+        $this->assertSame("2025-2026", Calculator::incomeYearOf("2026-2027"));
     }
 
     public function test_slab_text_round_trip()
