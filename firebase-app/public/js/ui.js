@@ -251,7 +251,9 @@ const style = (url) => loadOnce(url, (href) => h('link', { rel: 'stylesheet', hr
 
 export async function dataTable(tableEl, opts = {}) {
     await Promise.all([script(CDN.sdt), style(CDN.sdtCss)]);
-    return new window.simpleDatatables.DataTable(tableEl, { perPage: 25, perPageSelect: [10, 25, 50, 100], ...opts });
+    const o = { perPage: 25, perPageSelect: [10, 25, 50, 100], ...opts };
+    // Filter row under the heading (js/table-filter.js); plain tables get it automatically.
+    return new window.simpleDatatables.DataTable(tableEl, window.PCMTableFilter ? window.PCMTableFilter.dataTableOptions(tableEl, o) : o);
 }
 
 // Colours of the Laravel pages' charts (expenseCalculations/index.blade.php).

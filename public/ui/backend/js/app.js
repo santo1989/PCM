@@ -99,7 +99,7 @@
 
     var dt = document.getElementById('datatablesSimple');
     if (dt && window.simpleDatatables) {
-        new simpleDatatables.DataTable(dt);
+        new simpleDatatables.DataTable(dt, window.PCMTableFilter ? PCMTableFilter.dataTableOptions(dt) : undefined);
     }
 
     // ---------- Search palette (Ctrl/Cmd + K) ----------
