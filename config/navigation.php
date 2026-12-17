@@ -32,6 +32,7 @@ return [
                 ['route' => 'ventures.index', 'label' => 'Freelance & Business', 'icon' => 'bi-briefcase', 'match' => 'ventures.*'],
                 ['route' => 'categories.index', 'label' => 'Categories & Budgets', 'icon' => 'bi-tags', 'match' => 'categories.*'],
                 ['route' => 'budgets.index', 'label' => 'Budgets', 'icon' => 'bi-piggy-bank', 'match' => 'budgets.*'],
+                ['route' => 'income_tax.index', 'label' => 'Income Tax', 'icon' => 'bi-bank', 'match' => 'income_tax.*'],
             ],
         ],
         [

@@ -55,6 +55,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/buddy/messages/{message}/rate', [App\Http\Controllers\BuddyController::class, 'rate'])->whereNumber('message')->name('buddy.rate');
         Route::delete('/buddy', [App\Http\Controllers\BuddyController::class, 'clear'])->name('buddy.clear');
 
+        // Income tax return workbook, per assessment year
+        Route::get('/income-tax', [App\Http\Controllers\IncomeTaxController::class, 'index'])->name('income_tax.index');
+        Route::post('/income-tax', [App\Http\Controllers\IncomeTaxController::class, 'save'])->name('income_tax.save');
+
         // Budgets (per-month budget, suggestions, budget vs actual)
         Route::get('/budgets', [App\Http\Controllers\BudgetController::class, 'index'])->name('budgets.index');
         Route::post('/budgets', [App\Http\Controllers\BudgetController::class, 'save'])->name('budgets.save');
